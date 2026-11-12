@@ -1,0 +1,21 @@
+{
+  "name": "shortbow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Markdown task management for humans and agents",
+  "bin": { "shortbow": "./src/cli.ts" },
+  "scripts": {
+    "shortbow": "bun run src/cli.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/cli.ts --compile --outfile dist/shortbow"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.11",
+    "typescript": "^5.9.3"
+  }
+}

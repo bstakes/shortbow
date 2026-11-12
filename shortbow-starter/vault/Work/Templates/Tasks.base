@@ -1,0 +1,64 @@
+filters:
+  and:
+    - 'file.ext == "md"'
+    - 'file.inFolder(this.file.folder + "/Tasks")'
+formulas:
+  state: 'if(note.status, note.status, "captured")'
+properties:
+  file.name:
+    displayName: Task
+  note.id:
+    displayName: ID
+  note.milestone:
+    displayName: Milestone
+  formula.state:
+    displayName: Status
+views:
+  - type: table
+    name: Ready
+    filters:
+      and:
+        - 'formula.state == "ready"'
+    order:
+      - file.name
+      - note.id
+      - note.milestone
+      - formula.state
+  - type: table
+    name: In progress
+    filters:
+      and:
+        - 'formula.state == "doing"'
+    order:
+      - file.name
+      - note.id
+      - note.milestone
+      - formula.state
+  - type: table
+    name: Needs me
+    filters:
+      or:
+        - 'formula.state == "needs-input"'
+        - 'formula.state == "review"'
+    order:
+      - file.name
+      - note.id
+      - formula.state
+  - type: table
+    name: Captured
+    filters:
+      and:
+        - 'formula.state == "captured"'
+    order:
+      - file.name
+      - formula.state
+  - type: table
+    name: All tasks
+    filters:
+      and:
+        - 'formula.state != "incorporated"'
+    order:
+      - file.name
+      - note.id
+      - note.milestone
+      - formula.state
