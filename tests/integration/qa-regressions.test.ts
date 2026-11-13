@@ -3,20 +3,26 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
+import { captured } from '../../src/notes.ts';
 import { hash } from '../../src/storage.ts';
 
 let root: string, app: Shortbow;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-qa-repair-')); app = new Shortbow(join(root, 'work')); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-qa-repair-')); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('other', undefined, false, 'OT'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+function legacyTask(text: string) {
+  const path = join(app.prepare(null), 'legacy.md');
+  writeFileSync(path, captured(text, 'T-legacy'));
+  return app.find('T-legacy');
+}
 function cli(...args: string[]) {
   const config = join(root, 'config/shortbow'); mkdirSync(config, { recursive: true });
-  writeFileSync(join(config, 'config.json'), JSON.stringify({ work_root: app.root }));
+  writeFileSync(join(config, 'config.json'), JSON.stringify({ work_root: app.root, default_project: 'inbox' }));
   return Bun.spawnSync([process.execPath, 'run', join(import.meta.dir, '../../src/cli.ts'), ...args], {
     cwd: root, env: { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, 'config') }, stdout: 'pipe', stderr: 'pipe',
   });
 }
 test('SB-D1 discovery isolates path-specific diagnostics from JSON and valid lookup', () => {
-  const task = app.capture('Keep', { general: true });
+  const task = legacyTask('Keep');
   const foreign = join(app.folder(null), 'foreign.md'), broken = join(app.folder(null), 'broken.md');
   writeFileSync(foreign, '---\nid: 202401011200\n---\nForeign\n');
   writeFileSync(broken, '---\nnever closes\n');
@@ -34,7 +40,7 @@ test('SB-D1 explicit non-tasks bypass task identity layout validation', () => {
   expect(app.readTask(path, null)).toBeNull();
 });
 test('SB-D1 targeted malformed, non-UTF-8 and duplicate identities remain fail closed', () => {
-  const task = app.capture('Keep', { general: true });
+  const task = legacyTask('Keep');
   for (const bytes of [Buffer.from(task.content.replace('done: false', 'done: "false"')), Buffer.concat([Buffer.from(task.content), Buffer.from([255])])]) {
     writeFileSync(task.path, bytes);
     const result = cli('done', task.id!, '--json');
@@ -51,7 +57,7 @@ test('SB-D1 targeted malformed, non-UTF-8 and duplicate identities remain fail c
   expect(readFileSync(task.path, 'utf8')).toBe(task.content);
 });
 test('SB-D5 artifact human rows name artifacts; JSON remains name/path/hash', () => {
-  const task = app.capture('Keep', { general: true });
+  const task = legacyTask('Keep');
   const saved = app.artifactWrite(task.id!, 'research.md', Buffer.from('Research'), false, undefined);
   const human = cli('artifact', 'list', task.id!);
   expect(human.exitCode).toBe(0); expect(human.stdout.toString()).toBe(`research.md ${saved.path}\n`);

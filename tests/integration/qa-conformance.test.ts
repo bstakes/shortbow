@@ -9,8 +9,8 @@ let root: string, app: Shortbow;
 const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'shortbow-conformance-'));
-  app = new Shortbow(join(root, 'work'));
-  put(join(root, 'config/shortbow/config.json'), JSON.stringify({ work_root: app.root }));
+  app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN');
+  put(join(root, 'config/shortbow/config.json'), JSON.stringify({ work_root: app.root, default_project: 'inbox' }));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 function cli(args: string[], cwd = root) {
@@ -29,7 +29,7 @@ for (const collision of ['directory', 'symlink', 'dangling symlink']) for (const
       symlinkSync(outside, brief);
     }
     let args: string[], cwd = root;
-    const source = operation === 'route' ? app.capture('Keep source', { general: true }) : null;
+    const source = operation === 'route' ? app.capture('Keep source', { project: 'inbox' }) : null;
     if (source) {
       put(join(dirname(source.path), source.id!, 'resume.md'), 'Keep support\n');
       args = ['route', source.id!, '--project', 'foo', '--if-match', source.hash];
@@ -57,21 +57,28 @@ for (const collision of ['directory', 'symlink', 'dangling symlink']) for (const
     }
   });
 }
-for (const existing of [false, true]) test(`SB-E1 missing/regular brief remains supported: ${existing}`, () => {
+for (const existing of [false, true]) test(`SB-E1 capture requires an existing prefix-bearing brief: ${existing}`, () => {
   const brief = join(app.root, 'projects/foo/PROJECT.md');
   if (existing) put(brief, '# Keep context\n');
+  expect(() => app.prepare('foo')).toThrow();
+  expect(() => app.capture('Keep', { project: 'foo' })).toThrow();
+  expect(existsSync(join(dirname(brief), 'tasks'))).toBe(false);
+  if (existing) expect(readFileSync(brief, 'utf8')).toBe('# Keep context\n');
+  app.quest('foo', undefined, false, 'FO');
+  const original = readFileSync(brief, 'utf8');
+  if (existing) expect(original.endsWith('# Keep context\n')).toBe(true);
   const task = app.capture('Keep', { project: 'foo' });
-  expect(readFileSync(brief, 'utf8')).toBe(existing ? '# Keep context\n' : '# foo\n');
+  expect(readFileSync(brief, 'utf8')).toBe(original);
   rmSync(brief);
   expect(app.find(task.id!).project_path).toBe(brief);
   expect(existsSync(brief)).toBe(false);
 });
 for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for (const eol of ['\n', '\r\n']) {
   for (const identified of [true, false]) test(`SB-E2 ${spelling}, EOL ${eol.length}, identified ${identified}`, () => {
-    const path = join(app.prepare(null), 'mobile.md');
+    const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md');
     const raw = ['---', '# Keep comment', ...(identified ? ['kind: task', 'id: T-mobile'] : []), `done: ${spelling} # completion`, "'custom:key': { keep: [a, b] } # unknown", '---', 'Keep body', ''].join(eol);
     writeFileSync(path, raw);
-    expect(app.list({ general: true })[0]!.done).toBe(spelling.toLowerCase() === 'true');
+    expect(app.list(identified ? { general: true } : { project: 'inbox' })[0]!.done).toBe(spelling.toLowerCase() === 'true');
     const adopted = app.adopt(path, hash(raw));
     const after = readFileSync(path, 'utf8');
     if (identified) expect(after).toBe(raw);
@@ -100,12 +107,13 @@ for (const id of ['mytask', '42', 'T-', 'null', '[T-mobile]']) test(`SB-E3 malfo
   expect(readFileSync(path, 'utf8')).toBe(raw);
 });
 test('SB-E3 invalid arguments stay usage errors and identity lookup stays exact', () => {
-  const task = app.capture('Keep', { general: true });
+  const task = app.capture('Keep', { project: 'inbox' });
   expect(cli(['done', 'mytask']).exitCode).toBe(2);
   expect(cli(['show', task.id!.slice(0, -1)]).exitCode).toBe(1);
 });
 test('SB-E3 pending routes still block adoption and mutation', () => {
-  const task = app.capture('Keep', { general: true });
+  app.quest('foo', undefined, false, 'FO');
+  const task = app.capture('Keep', { project: 'inbox' });
   put(join(dirname(task.path), task.id!, 'resume.md'), 'Keep support\n');
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, boundary => { if (boundary === 'support-moved') throw Error('interruption'); })).toThrow('interruption');
   for (const args of [['adopt', task.path, '--if-match', task.hash], ['done', task.id!]]) {

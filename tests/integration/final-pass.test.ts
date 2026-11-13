@@ -3,18 +3,24 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
+import { captured } from '../../src/notes.ts';
 import { Failure, hash } from '../../src/storage.ts';
 
 let root: string, app: Shortbow;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-final-')); app = new Shortbow(root); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-final-')); app = new Shortbow(root, 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('target', undefined, false, 'TG'); app.quest('fresh', undefined, false, 'FR'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+function legacyTask(text: string) {
+  const path = join(app.prepare(null), 'legacy.md');
+  writeFileSync(path, captured(text, 'T-legacy'));
+  return app.find('T-legacy');
+}
 function put(path: string, text: string) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); }
 function snapshot(path = root): unknown { return readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(e => [e.name, e.isDirectory() ? snapshot(join(path, e.name)) : readFileSync(join(path, e.name)).toString('hex')]); }
 function collision(action: () => unknown) { try { action(); throw new Error('Expected collision'); } catch (e) { expect(e).toBeInstanceOf(Failure); expect((e as Failure).code).toBe(3); } }
 
 for (const kinds of ['kind: task\nkind: project', 'kind: project\nkind: project', 'kind: project\nkind: task', 'kind: task\n"kind": project', 'kind: project\n? kind\n: project']) {
   test(`ambiguous discriminator blocks targeted operations: ${JSON.stringify(kinds)}`, () => {
-    const task = app.capture('Keep valid', { general: true });
+    const task = legacyTask('Keep valid');
     const bad = join(root, 'unassigned/ambiguous.md');
     put(bad, `---\n${kinds}\nid: ${task.id}\ndone: false\n---\nKeep ambiguous\n`);
     const before = snapshot(), diagnostics = spyOn(console, 'error').mockImplementation(() => {});
@@ -27,7 +33,7 @@ for (const kinds of ['kind: task\nkind: project', 'kind: project\nkind: project'
   });
 }
 test('single foreign discriminator ignores unrelated task-only layouts, including quoted kind', () => {
-  const task = app.capture('Keep valid', { general: true });
+  const task = legacyTask('Keep valid');
   for (const kind of ['kind: project', '"kind": project', '? kind\n: project']) {
     put(join(root, 'unassigned/project.md'), `---\n${kind}\n"id": ${task.id}\nid: ${task.id}\ndone: not-a-boolean\n---\n`);
     expect(app.find(task.id!).path).toBe(task.path);
@@ -35,7 +41,7 @@ test('single foreign discriminator ignores unrelated task-only layouts, includin
 });
 test('project aliases fail before preparation and noncanonical directories are diagnosed', () => {
   const actual = join(root, 'projects/MyProject'); mkdirSync(actual, { recursive: true });
-  const task = app.capture('Keep source', { general: true });
+  const task = legacyTask('Keep source');
   const before = snapshot();
   if (existsSync(join(root, 'projects/myproject'))) {
     collision(() => app.prepare('myproject'));
@@ -43,6 +49,7 @@ test('project aliases fail before preparation and noncanonical directories are d
     collision(() => app.route(task.id!, { project: 'myproject' }, task.hash));
     expect(snapshot()).toEqual(before);
   } else {
+    app.quest('myproject', undefined, false, 'MY');
     const task = app.capture('Separate physical name', { project: 'myproject' });
     expect(app.find(task.id!).path).toBe(task.path);
   }
@@ -55,7 +62,9 @@ test('unsafe project folders do not block unrelated lookup or completion but rej
   try {
     for (const [index, spelling] of ['projects/p/Tasks', 'Projects/p/tasks'].entries()) {
       const work = join(root, String(index)), app = new Shortbow(work);
-      const task = app.capture('Keep General usable', { general: true });
+      const path = join(app.prepare(null), 'legacy.md');
+      writeFileSync(path, captured('Keep legacy usable', 'T-legacy'));
+      const task = app.find('T-legacy');
       const unsafe = join(work, spelling);
       put(join(unsafe, 'hidden.md'), '---\nkind: task\nid: T-hidden\ndone: false\n---\nKeep hidden\n');
       const aliases = existsSync(join(work, 'projects/p/tasks'));
@@ -107,7 +116,7 @@ test('support aliases do not expose, write or route another ID support; definiti
     expect(readFileSync(resume, 'utf8')).toBe('Owner update');
     const fresh = app.capture('Fresh', { project: 'fresh' });
     app.checkpoint(fresh.id!, Buffer.from('Fresh handoff'), undefined);
-    expect(app.route(fresh.id!, { general: true }, fresh.hash).checkpoint_path).toBe(join(folder, fresh.id!, 'resume.md'));
+    expect(app.route(fresh.id!, { project: 'target' }, fresh.hash).checkpoint_path).toBe(join(app.folder('target'), fresh.id!, 'resume.md'));
   } finally { diagnostics.mockRestore(); }
 });
 test('route retry rejects an aliased support endpoint before moving journaled bytes', () => {

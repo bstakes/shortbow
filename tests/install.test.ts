@@ -34,7 +34,9 @@ test("installed executable replaces an older install and runs outside the checko
       cwd: root, env: { ...process.env, PATH: bin, XDG_CONFIG_HOME: config },
     });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
-    expect(JSON.parse(run.stdout.toString())).toBeObject();
+    expect(JSON.parse(run.stdout.toString())).toEqual({
+      path: join(config, "shortbow/config.json"), work_root: join(root, "work"), default_project: null,
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

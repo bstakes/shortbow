@@ -2,15 +2,24 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, updateText } from './notes.ts';
-import { checkHash, create, ensure, fail, freshId, guardedReplace, hash, readOwned, safePath } from './storage.ts';
+import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
+import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
+import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from './project.ts';
 
 import { guardPendingRoute, journalPath, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
-export interface Scope { general?: boolean; project?: string }
+export interface Scope { general?: boolean; unassigned?: boolean; project?: string }
 export interface Task { id: string | null; done: boolean; project: string | null; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
 export const validProject = (p: string) => /^[a-z0-9][a-z0-9_-]*$/.test(p);
 export function configPath() { return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'shortbow/config.json'); }
-function loadConfig(bytes: Buffer = readFileSync(configPath())): Record<string, unknown> {
+function loadConfig(bytes?: Buffer): Record<string, unknown> {
+  if (bytes === undefined) {
+    try { bytes = readFileSync(configPath()); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') fail(`No Shortbow configuration found at ${configPath()}. Run "shortbow init" or "shortbow init --work-root <absolute-path>" to create it.`);
+      throw error;
+    }
+  }
   const value = JSON.parse(bytes.toString());
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('Invalid configuration');
   return value;
@@ -18,17 +27,31 @@ function loadConfig(bytes: Buffer = readFileSync(configPath())): Record<string, 
 export function configShow() {
   const config = loadConfig();
   if (typeof config.work_root !== 'string' || !isAbsolute(config.work_root)) fail('Configuration requires absolute work_root');
-  return { path: configPath(), work_root: config.work_root };
+  if (config.default_project !== undefined && (typeof config.default_project !== 'string' || !validProject(config.default_project))) fail('Configuration requires a valid default_project');
+  return { path: configPath(), work_root: config.work_root, default_project: (config.default_project as string | undefined) ?? null };
+}
+export function configInit(root = join(homedir(), 'shortbow')) {
+  if (!isAbsolute(root)) fail('--work-root must be absolute', 2);
+  const path = configPath();
+  if (entryExists(path)) fail(`Configuration already exists at ${path}. Use "shortbow config set --work-root <absolute-path>" to change it.`, 3);
+  create(dirname(path), path, JSON.stringify({ work_root: root }, null, 2) + '\n');
+  return configShow();
 }
 // Internal fault injection after reading a mutation snapshot; never exposed by CLI.
 export type SnapshotHook = () => void;
-export function configSet(root: string, hook?: SnapshotHook) {
-  if (!isAbsolute(root)) fail('--work-root must be absolute', 2);
+export function configSet(root?: string, hook?: SnapshotHook, defaultProject?: string) {
+  if (root !== undefined && !isAbsolute(root)) fail('--work-root must be absolute', 2);
+  if (root === undefined && defaultProject === undefined) fail('Supply --work-root or --default-project', 2);
   const path = configPath();
   const snapshot = existsSync(path) ? readOwned(dirname(path), path) : null;
   const config = snapshot === null ? {} : loadConfig(snapshot);
+  const workRoot = root ?? config.work_root;
+  if (typeof workRoot !== 'string' || !isAbsolute(workRoot)) fail('Configuration requires absolute work_root; run shortbow init');
+  const selectedDefault = defaultProject ?? config.default_project;
+  if (selectedDefault !== undefined && (typeof selectedDefault !== 'string' || !validProject(selectedDefault))) fail('Configuration requires a valid default_project');
+  if (defaultProject !== undefined) new Shortbow(workRoot).projectPrefix(defaultProject);
   hook?.();
-  const bytes = JSON.stringify({ ...config, work_root: root }, null, 2) + '\n';
+  const bytes = JSON.stringify({ ...config, work_root: workRoot, ...(defaultProject === undefined ? {} : { default_project: defaultProject }) }, null, 2) + '\n';
   if (snapshot !== null) guardedReplace(dirname(path), path, bytes, hash(snapshot));
   else create(dirname(path), path, bytes);
   return configShow();
@@ -57,14 +80,27 @@ function markerSnapshot(root: string) {
 }
 function marker(root: string) { return markerSnapshot(root)?.value ?? null; }
 export class Shortbow {
-  constructor(public root = configShow().work_root) {}
-  destination(scope: Scope, repoDefault = true): string | null {
-    if (scope.general && scope.project !== undefined) fail('Conflicting destination', 2);
+  constructor(public root = configShow().work_root, private readonly defaultProject?: string) {}
+  private configuredDefault() {
+    let project = this.defaultProject;
+    if (project === undefined) {
+      const config = configShow();
+      if (resolve(config.work_root) === resolve(this.root)) project = config.default_project ?? undefined;
+    }
+    if (project === undefined) fail('No default project configured. Create a project with quest --prefix, then run shortbow config set --default-project <id>');
+    this.projectPrefix(project);
+    return project;
+  }
+  destination(scope: Scope, repoDefault = true): string {
+    if (scope.general || scope.unassigned) fail('Unassigned is legacy storage, not a destination; use --project', 2);
     if (scope.project !== undefined) { if (!validProject(scope.project)) fail('Invalid project ID', 2); return scope.project; }
-    if (scope.general) return null;
-    if (!repoDefault) return null;
+    if (!repoDefault) fail('An explicit --project is required', 2);
     const root = gitRoot();
-    return root ? (marker(root)?.project as string | undefined) ?? null : null;
+    return (root ? marker(root)?.project as string | undefined : undefined) ?? this.configuredDefault();
+  }
+  private readScope(scope: Scope): string | null {
+    if ((scope.general || scope.unassigned) && scope.project !== undefined) fail('Conflicting destination', 2);
+    return scope.general || scope.unassigned ? null : this.destination(scope);
   }
   // An existing physical alias is not the requested logical directory. Check
   // exact entries only when the requested path resolves, allowing distinct
@@ -89,23 +125,86 @@ export class Shortbow {
       if (!lstatSync(path).isFile()) fail(`Project brief collision: ${path}`, 3);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
+  projectPrefix(project: string): string {
+    if (!validProject(project)) fail('Invalid project ID', 2);
+    this.preflightBrief(project);
+    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    if (!entryExists(path)) fail(`Unknown project ${project}; create it with quest --prefix <PREFIX>`);
+    const prefix = readProjectPrefix(decodeText(readOwned(this.root, path)), project);
+    if (prefix === null) fail(`Project ${project} requires a prefix; run quest ${project} --project ${project} --prefix <PREFIX>`);
+    return prefix;
+  }
   prepare(project: string | null) {
     this.preflightBrief(project);
+    if (project !== null) this.projectPrefix(project);
     const folder = this.folder(project); ensure(this.root, folder);
-    if (project !== null) {
-      const path = join(this.root, 'projects', project, 'PROJECT.md');
-      if (!existsSync(path)) create(this.root, path, `# ${project}\n`);
-    }
     return folder;
+  }
+  private questIdentity(name: string, requestedProject?: string) {
+    const title = name.trim();
+    if (!title || /[\x00-\x1f\x7f]/.test(name)) fail('Use a nonempty, single-line project name', 2);
+    const slug = validProject(title) ? title : title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+    const project = requestedProject ?? slug;
+    if (!validProject(project)) fail('Invalid project ID; use --project <id> to choose a canonical ID', 2);
+    return { title, project };
+  }
+  prefixForQuest(name: string, requestedProject?: string) {
+    const { project } = this.questIdentity(name, requestedProject);
+    this.preflightBrief(project);
+    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    return entryExists(path) ? readProjectPrefix(decodeText(readOwned(this.root, path)), project) : null;
+  }
+  quest(name: string, requestedProject?: string, link = false, requestedPrefix?: string) {
+    const { title, project } = this.questIdentity(name, requestedProject);
+    const publishLink = link ? this.planLink(project, false) : undefined;
+    this.preflightBrief(project);
+    const folder = this.folder(project), path = join(dirname(folder), 'PROJECT.md');
+    const created = !entryExists(path);
+    const snapshot = created ? null : readOwned(this.root, path);
+    const storedPrefix = snapshot === null ? null : readProjectPrefix(decodeText(snapshot), project);
+    const prefix = requestedPrefix ?? storedPrefix;
+    if (!prefix) fail('Project prefix is required; pass --prefix <PREFIX>', 2);
+    if (!validPrefix(prefix)) fail('Project prefix must contain uppercase letters A-Z only', 2);
+    const bytes = Buffer.from(snapshot === null ? projectBrief(title, project, prefix) : projectPrefixText(decodeText(snapshot), project, prefix));
+    for (const other of this.projects()) {
+      if (other === project) continue;
+      const brief = safePath(this.root, join(this.root, 'projects', other, 'PROJECT.md'));
+      if (existsSync(brief) && readProjectPrefix(decodeText(readOwned(this.root, brief)), other) === prefix) fail(`Project prefix ${prefix} already belongs to ${other}`, 3);
+    }
+    claimProjectPrefix(this.root, prefix, project);
+    ensure(this.root, folder);
+    if (created) create(this.root, path, bytes);
+    else if (!bytes.equals(snapshot!)) guardedReplace(this.root, path, bytes, hash(snapshot!));
+    const binding = publishLink?.();
+    return { name: title, project, prefix, path, tasks_path: folder, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
   capture(text: string, scope: Scope) {
     if (!text.trim()) fail('Capture text is required', 2);
-    let project: string | null = null, warning: string | null = null;
-    try { project = this.destination(scope); } catch (e) { warning = `Saved in General: ${(e as Error).message}`; }
-    const id = freshId();
-    const path = join(this.prepare(project), `${id}.md`);
+    if (scope.general || scope.unassigned) fail('Cannot capture into legacy unassigned storage; use --project', 2);
+    let project: string, warning: string | null = null;
+    try { project = this.destination(scope); }
+    catch (e) { project = this.configuredDefault(); warning = `Saved in default project ${project}: ${(e as Error).message}`; }
+    const folder = this.prepare(project);
+    const id = this.allocateTaskId(project);
+    const path = join(folder, `${id}.md`);
     create(this.root, path, captured(text, id));
     return { ...this.readTask(path, project)!, warning };
+  }
+  private allocateTaskId(project: string | null) {
+    if (project === null) fail('Move this unassigned note into a project before adoption; a project prefix is required');
+    const prefix = this.projectPrefix(project);
+    claimProjectPrefix(this.root, prefix, project);
+    const projects = [null, ...this.projects()];
+    const ids = projects.flatMap(project => {
+      const folder = this.folder(project);
+      // Orphan support and occupied definition paths still own their namespace.
+      const names = existsSync(folder) ? readdirSync(folder).map(name => name.replace(/\.md$/, '')) : [];
+      return [...names, ...this.listProject(project).flatMap(task => task.id === null ? [] : [task.id])];
+    });
+    const id = reserveTaskId(this.root, prefix, ids);
+    // Discovery skips malformed notes, but they must not silently donate an ID.
+    for (const project of projects) this.listProject(project, undefined, id);
+    return id;
   }
   readTask(path: string, project: string | null): Task | null {
     this.folder(project);
@@ -154,7 +253,11 @@ export class Shortbow {
     }
     return results;
   }
-  list(scope: Scope) { return this.listProject(this.destination(scope)); }
+  list(scope: Scope, allProjects = false) {
+    if (!allProjects) return this.listProject(this.readScope(scope));
+    if (scope.general || scope.unassigned || scope.project !== undefined) fail('--all-projects conflicts with --unassigned, --general and --project', 2);
+    return [null, ...this.projects().sort()].flatMap(project => this.listProject(project));
+  }
   projects() {
     const path = safePath(this.root, join(this.root, 'projects'));
     if (!existsSync(path)) return [];
@@ -170,11 +273,26 @@ export class Shortbow {
   }
   find(id: string, scope: Scope = {}): Task {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-    const projects = scope.general || scope.project !== undefined ? [this.destination(scope, false)] : [null, ...this.projects()];
+    const projects = scope.general || scope.unassigned || scope.project !== undefined ? [this.readScope(scope)] : [null, ...this.projects()];
     const tasks = projects.flatMap(project => this.listProject(project, undefined, id)).filter(task => task.id === id);
     if (tasks.length > 1) fail(`Duplicate task ID: ${tasks.map(t => t.path).join(', ')}`, 3);
     if (!tasks.length) fail('Task not found');
     return tasks[0]!;
+  }
+  load(id: string, scope: Scope = {}) {
+    const task = this.find(id, scope);
+    const context = (path: string | null): string | null => {
+      if (path === null) return null;
+      try {
+        if (!lstatSync(path).isFile()) fail('Context is not a regular file');
+        return decodeText(readOwned(this.root, path));
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`${path}: Unavailable context: ${(error as Error).message}`);
+        return null;
+      }
+    };
+    return { ...task, project_content: context(task.project_path), checkpoint_content: context(task.checkpoint_path) };
   }
   adopt(path: string, expected: string | undefined) {
     if (!expected) fail('--if-match is required', 2);
@@ -195,7 +313,7 @@ export class Shortbow {
       if (typeof storedId !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(storedId)) fail('Invalid identity');
       guardPendingRoute(this.root, storedId);
     }
-    const next = adoptText(note);
+    const next = adoptText(note, () => this.allocateTaskId(project));
     const id = identity(parseNote(next))!.id;
     const duplicates = [null, ...this.projects()].flatMap(p => this.listProject(p, path, id!)).filter(t => t.id === id);
     if (duplicates.length) fail('Duplicate task ID', 3);
@@ -249,10 +367,11 @@ export class Shortbow {
   }
   route(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-    if (!scope.general && scope.project === undefined) fail('Route requires an explicit destination', 2);
+    if (scope.project === undefined && !scope.general && !scope.unassigned) fail('Route requires an explicit --project destination', 2);
     if (!expected) fail('--if-match is required', 2);
     const project = this.destination(scope, false);
     this.preflightBrief(project);
+    this.projectPrefix(project);
     this.ownedDirectory(join(this.folder(project), id));
     // A retry can move support before the primary definition is discoverable.
     // Guard both journal endpoints before handing control to route recovery;
@@ -272,7 +391,7 @@ export class Shortbow {
     const task = this.find(id);
     const to = join(this.folder(project), basename(task.path));
     this.ownedDirectory(join(dirname(task.path), id));
-    // Collision checks happen before project creation or journal publication.
+    // Collision checks happen before directory preparation or journal publication.
     if (task.path !== to && (entryExists(to) || entryExists(join(dirname(to), id)))) fail('Route destination collision', 3);
     checkHash(readOwned(this.root, task.path), expected, true);
     preflightSupport(this.root, id, task.path, to);
@@ -280,16 +399,22 @@ export class Shortbow {
     const path = startRoute(this.root, id, task.path, to, project, expected, hook);
     return this.readTask(path, project)!;
   }
-  link(project: string, replace: boolean, hook?: SnapshotHook) {
+  private planLink(project: string, replace: boolean) {
     if (!validProject(project)) fail('Invalid project ID', 2);
     const root = gitRoot(); if (!root) fail('Not in a Git checkout');
     const snapshot = markerSnapshot(root), old = snapshot?.value, path = join(root, '.shortbow.json');
+    if (old && old.project !== project && !replace) fail('Conflicting project binding; use project link <project> --replace', 3);
+    return () => {
+      this.prepare(project);
+      const bytes = JSON.stringify({ ...old, version: 1, project }, null, 2) + '\n';
+      if (snapshot) guardedReplace(root, path, bytes, snapshot.hash);
+      else create(root, path, bytes);
+      return { project, path, hash: hash(bytes) };
+    };
+  }
+  link(project: string, replace: boolean, hook?: SnapshotHook) {
+    const publishLink = this.planLink(project, replace);
     hook?.();
-    if (old && old.project !== project && !replace) fail('Conflicting project binding; use --replace', 3);
-    this.prepare(project);
-    const bytes = JSON.stringify({ ...old, version: 1, project }, null, 2) + '\n';
-    if (snapshot) guardedReplace(root, path, bytes, snapshot.hash);
-    else create(root, path, bytes);
-    return { project, path, hash: hash(bytes) };
+    return publishLink();
   }
 }

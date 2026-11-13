@@ -37,23 +37,26 @@ test('marker replacement and expected hash share the pre-hook snapshot', () => {
   const external = JSON.stringify({ version: 1, project: 'external', custom: 'new' });
   try {
     process.chdir(repo);
-    stale(() => new Shortbow(join(root, 'work')).link('new', true, () => writeFileSync(path, external)));
+    const app = new Shortbow(join(root, 'work'));
+    app.quest('new', undefined, false, 'NW');
+    stale(() => app.link('new', true, () => writeFileSync(path, external)));
     expect(readFileSync(path, 'utf8')).toBe(external);
     expect(readdirSync(repo).sort()).toEqual(['.git', '.shortbow.json']);
   } finally { process.chdir(cwd); }
 });
 for (const source of ['literal', 'stdin', 'file']) test(`missing project value recovers ${source} input once`, () => {
-  const app = new Shortbow(join(root, 'work'));
+  const app = new Shortbow(join(root, 'work'), 'inbox');
+  app.quest('inbox', undefined, false, 'IN');
   const config = join(root, 'config/shortbow'); mkdirSync(config, { recursive: true });
-  writeFileSync(join(config, 'config.json'), JSON.stringify({ work_root: app.root }));
+  writeFileSync(join(config, 'config.json'), JSON.stringify({ work_root: app.root, default_project: 'inbox' }));
   const file = join(root, 'thought.md'); writeFileSync(file, 'Keep exact thought\n');
   const args = source === 'literal' ? ['--', 'Keep exact thought'] : source === 'stdin' ? ['--stdin'] : ['--file', file];
   const result = Bun.spawnSync([process.execPath, 'run', join(import.meta.dir, '../../src/cli.ts'), 'capture', '--json', '--project', ...args], { cwd: root, env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config') }, stdin: Buffer.from('Keep exact thought\n'), stdout: 'pipe', stderr: 'pipe' });
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   const task = JSON.parse(result.stdout.toString());
-  expect(task.project).toBeNull(); expect(task.warning).toBeTruthy();
+  expect(task.project).toBe('inbox'); expect(task.warning).toBeTruthy();
   expect(readFileSync(task.path, 'utf8')).toContain('Keep exact thought');
-  expect(app.list({ general: true })).toHaveLength(1);
+  expect(app.list({ project: 'inbox' })).toHaveLength(1);
 });
 for (const option of ['--file', '--if-match', '--name', '--work-root']) test(`missing non-routing value ${option} remains a usage error`, () => {
   const result = Bun.spawnSync([process.execPath, 'run', join(import.meta.dir, '../../src/cli.ts'), 'capture', '--json', option, '--', 'Keep'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });

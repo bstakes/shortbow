@@ -45,16 +45,16 @@ for (const metadata of [
 test('mobile adoption preserves exact body and existing raw frontmatter', () => {
   const body = '\n# Voice\n\n---\nLiteral body\n';
   const source = '---\n# keep\ncustom: [1, 2]\n---\n' + body;
-  const next = adoptText(parseNote(source));
+  const next = adoptText(parseNote(source), () => 'T-00001');
   expect(next).toContain('# keep\ncustom: [1, 2]\n---\n' + body);
   expect(identity(parseNote(next))!.id).toMatch(/^T-/);
-  expect(adoptText(parseNote(next))).toBe(next);
+  expect(adoptText(parseNote(next), () => { throw new Error('Must retain existing ID'); })).toBe(next);
 });
 test('status is opaque metadata and missing done defaults false', () => {
   for (const status of ['done', 'captured', 'review', 'blocked']) {
-    const next = adoptText(parseNote(`---\nstatus: ${status}\n---\nKeep body\n`));
+    const next = adoptText(parseNote(`---\nstatus: ${status}\n---\nKeep body\n`), () => 'T-00001');
     expect(next).toContain(`status: ${status}\n---\nKeep body\n`);
     expect(identity(parseNote(next))!.done).toBe(false);
-    expect(adoptText(parseNote(next))).toBe(next);
+    expect(adoptText(parseNote(next), () => { throw new Error('Must retain existing ID'); })).toBe(next);
   }
 });

@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
 import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-boundaries-')); app = new Shortbow(join(root, 'work')); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-boundaries-')); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible']) test(`SB-C1 optional support ${state}`, () => {
-  const task = app.capture('Keep', { general: true }), support = join(dirname(task.path), task.id!);
+  app.quest('new', undefined, false, 'NW');
+  const task = app.capture('Keep', { project: 'inbox' }), support = join(dirname(task.path), task.id!);
   const outside = join(root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'secret.md'), 'Untouched');
   if (state === 'file') writeFileSync(support, 'Collision');
   if (state === 'symlink') symlinkSync(outside, support);
@@ -16,7 +17,7 @@ for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible'])
   if (state === 'inaccessible') chmodSync(support, 0);
   const diagnostic = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    expect(app.list({ general: true }).map(t => t.id)).toEqual([task.id]);
+    expect(app.list({ project: 'inbox' }).map(t => t.id)).toEqual([task.id]);
     expect(app.find(task.id!).artifacts).toEqual([]);
     const done = app.complete(task.id!, true, task.hash); expect(done.done).toBe(true);
     const updated = app.update(task.id!, 'Brief', done.hash); expect(updated.content).toContain('Keep');
@@ -25,25 +26,27 @@ for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible'])
       expect(() => app.checkpoint(task.id!, Buffer.from('No'), undefined)).toThrow();
       expect(() => app.artifactWrite(task.id!, 'no.md', Buffer.from('No'), false, undefined)).toThrow();
       expect(() => app.route(task.id!, { project: 'new' }, updated.hash)).toThrow();
-      expect(existsSync(join(app.root, 'projects/new'))).toBe(false);
+      expect(existsSync(join(app.root, 'projects/new/tasks', task.id!))).toBe(false);
     } else expect(app.route(task.id!, { project: 'new' }, updated.hash).done).toBe(true);
     expect(readFileSync(join(outside, 'secret.md'), 'utf8')).toBe('Untouched');
     expect(existsSync(join(outside, 'resume.md'))).toBe(false);
   } finally { diagnostic.mockRestore(); if (state === 'inaccessible') chmodSync(support, 0o700); }
 });
-for (const state of ['file', 'symlink']) test(`SB-C1 destination ${state} is rejected before project brief creation`, () => {
-  const task = app.capture('Keep', { general: true }), folder = app.folder('new'); mkdirSync(folder, { recursive: true });
+for (const state of ['file', 'symlink']) test(`SB-C1 destination ${state} is rejected without changing the existing project brief`, () => {
+  const project = app.quest('new', undefined, false, 'NW');
+  const brief = readFileSync(project.path, 'utf8');
+  const task = app.capture('Keep', { project: 'inbox' }), folder = app.folder('new'); mkdirSync(folder, { recursive: true });
   const support = join(folder, task.id!);
   if (state === 'file') writeFileSync(support, 'Collision'); else symlinkSync(root, support);
   expect(() => app.route(task.id!, { project: 'new' }, task.hash)).toThrow();
-  expect(existsSync(join(dirname(folder), 'PROJECT.md'))).toBe(false);
+  expect(readFileSync(project.path, 'utf8')).toBe(brief);
   expect(readFileSync(task.path, 'utf8')).toBe(task.content);
 });
 for (const done of [true, false, undefined]) test(`SB-C2 pending completion ${done}`, () => {
-  const path = join(app.prepare(null), 'mobile.md');
+  const path = join(app.prepare('inbox'), 'mobile.md');
   const raw = `---\nkind: task\n${done === undefined ? '' : `done: ${done}\n`}custom: keep\n---\nExact body\n`;
   writeFileSync(path, raw);
-  expect(app.list({ general: true })[0]!.done).toBe(done ?? false);
+  expect(app.list({ project: 'inbox' })[0]!.done).toBe(done ?? false);
   expect(readFileSync(path, 'utf8')).toBe(raw);
   const adopted = app.adopt(path, hash(raw)); expect(adopted.done).toBe(done ?? false);
   expect(adopted.content).toContain('custom: keep\n---\nExact body\n');

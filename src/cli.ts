@@ -1,15 +1,69 @@
 #!/usr/bin/env bun
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { configSet, configShow, Shortbow, type Scope } from './shortbow.ts';
+import { configInit, configSet, configShow, Shortbow, type Scope } from './shortbow.ts';
 import { Failure, fail } from './storage.ts';
 import { decodeText } from './notes.ts';
+import { resolveProjectPrefix } from './prefix-prompt.ts';
 
-export interface Options extends Scope { json?: boolean; stdin?: boolean; file?: string; 'if-match'?: string; name?: string; replace?: boolean; 'work-root'?: string }
+const usage = `Usage: shortbow <command> [options]
+
+Commands:
+  init [--work-root <absolute-path>]      Create configuration, default ~/shortbow
+  config show                           Show configuration
+  config set [--work-root <path>] [--default-project <id>]
+                                        Set storage or default project
+  project link <project> [--replace]     Link the current repository
+  quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
+                                        Create a project, prompting for its prefix
+  quiver add [<text> | --stdin | --file <path>]
+                                        Capture a task
+  quiver list [--all-projects]           List tasks
+  nock <id>                             Load a task and its context
+  adopt <path> --if-match <hash>         Adopt a Markdown task
+  draw <id> --file <path> --if-match <hash>
+                                        Save a preparation brief
+  done <id> [--if-match <hash>]          Mark a task complete
+  reopen <id> [--if-match <hash>]        Reopen a task
+  checkpoint <id> (--stdin | --file <path>) [--if-match <hash>]
+                                        Save a checkpoint
+  fletch <id> (--stdin --name <name> | --file <path> [--name <name>])
+                                        Add an artifact
+  artifact list <id>                    List artifacts
+  artifact replace <id> <name> (--stdin | --file <path>) --if-match <hash>
+                                        Replace an artifact
+  route <id> --project <id> --if-match <hash>
+                                        Move a task
+
+Options:
+  --help                  Show this usage information
+  --json                  Print results as JSON
+  --unassigned            Select legacy unassigned records, not a destination
+  --general               Deprecated alias for --unassigned
+  --project <id>          Select a project
+  --prefix <PREFIX>       Required project ID prefix, uppercase letters only
+  --default-project <id> Set the configured default project
+  --all-projects          List all projects and legacy unassigned records
+  --stdin                 Read input from stdin
+  --file <path>           Read input from a file
+  --name <name>           Set an artifact filename
+  --if-match <hash>       Require the current file's SHA-256 hash
+  --replace               Replace an existing repository binding
+  --link                  Link the current repository when creating a project
+  --work-root <path>      Set an absolute storage root
+  --                      Treat remaining arguments as text
+
+Options vary by command. Put capture options before the first text argument;
+everything after that argument is captured as text, including flags.
+
+Aliases: capture = quiver add, list = quiver list, show = nock,
+         update = draw, artifact add = fletch`;
+
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'general', 'stdin', 'replace']);
-  const valued = new Set(['project', 'file', 'if-match', 'name', 'work-root']);
+  const flags = new Set(['json', 'help', 'general', 'unassigned', 'stdin', 'replace', 'link', 'all-projects']);
+  const valued = new Set(['project', 'prefix', 'default-project', 'file', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
@@ -44,60 +98,76 @@ export function input(options: Options, positional: string[] = [], binary = fals
 async function main() {
   const args = process.argv.slice(2), command = args.shift();
   if (!command) fail('Usage: shortbow <command> [options]', 2);
-  const sub = command === 'config' || command === 'project' || command === 'artifact' ? args.shift() : undefined;
-  const { options: o, positional: p } = parse(args, command === 'capture');
-  const key = sub === undefined ? command : `${command} ${sub}`;
-  const scoped = ['json', 'general', 'project'];
+  if (command === '--help') { console.log(usage); return; }
+  const sub = ['config', 'project', 'artifact', 'quiver'].includes(command) && args[0] !== '--help' ? args.shift() : undefined;
+  const aliases: Record<string, string> = { capture: 'quiver add', list: 'quiver list', show: 'nock', update: 'draw', 'artifact add': 'fletch' };
+  const requested = sub === undefined ? command : `${command} ${sub}`;
+  const key = aliases[requested] ?? requested;
+  const { options: o, positional: p } = parse(args, key === 'quiver add');
+  if (o.help && ['config', 'project', 'artifact', 'quiver'].includes(key)) { console.log(usage); return; }
+  const scoped = ['json', 'general', 'unassigned', 'project'];
   const allowed: Record<string, string[]> = {
-    'config show': ['json'], 'config set': ['json', 'work-root'],
+    init: ['json', 'work-root'],
+    'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
     'project link': ['json', 'replace'],
-    capture: [...scoped, 'stdin', 'file'], list: scoped, show: scoped,
-    adopt: ['json', 'if-match'], update: [...scoped, 'file', 'if-match'],
+    quest: ['json', 'project', 'prefix', 'link'],
+    'quiver add': ['json', 'project', 'stdin', 'file'], 'quiver list': [...scoped, 'all-projects'], nock: scoped,
+    adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
-    'artifact add': [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
+    fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
     'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
-    done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: [...scoped, 'if-match'],
+    done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: ['json', 'project', 'if-match'],
   };
   if (!allowed[key]) fail('Unknown command', 2);
+  if (o.help) { console.log(usage); return; }
   for (const option of Object.keys(o)) if (!allowed[key]!.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
-  const arity = key === 'capture' ? undefined : key === 'list' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
   if (arity !== undefined && p.length !== arity) fail(`Invalid arguments for ${key}`, 2);
-  if (['adopt', 'update', 'route', 'artifact replace'].includes(key) && !o['if-match']) fail('--if-match is required', 2);
-  if (key === 'update' && !o.file) fail('Update requires --file', 2);
-  if (['checkpoint', 'artifact add', 'artifact replace'].includes(key) && Number(!!o.stdin) + Number(o.file !== undefined) !== 1) fail('Supply exactly one input source', 2);
-  if (key === 'artifact add' && o.stdin && !o.name) fail('Artifact stdin requires --name', 2);
+  if (['adopt', 'draw', 'route', 'artifact replace'].includes(key) && !o['if-match']) fail('--if-match is required', 2);
+  if (key === 'draw' && !o.file) fail('Draw requires --file', 2);
+  if (['checkpoint', 'fletch', 'artifact replace'].includes(key) && Number(!!o.stdin) + Number(o.file !== undefined) !== 1) fail('Supply exactly one input source', 2);
+  if (key === 'fletch' && o.stdin && !o.name) fail('Fletch stdin requires --name', 2);
   let result: unknown;
-  if (command === 'config') {
+  if (key === 'init') result = configInit(o['work-root']);
+  else if (command === 'config') {
     if (p.length) fail('Unexpected arguments', 2);
     if (sub === 'show') result = configShow();
-    else if (sub === 'set' && o['work-root']) result = configSet(o['work-root']);
-    else fail('Usage: config show | config set --work-root <absolute-path>', 2);
+    else if (sub === 'set') result = configSet(o['work-root'], undefined, o['default-project']);
+    else fail('Usage: config show | config set [--work-root <absolute-path>] [--default-project <id>]', 2);
   } else {
     // Validate input before configuration or source reads where possible.
     let text: string | undefined;
-    if (command === 'capture') text = input(o, p) as string;
+    if (key === 'quiver add') text = input(o, p) as string;
     const app = new Shortbow();
-    if (command === 'capture') result = app.capture(text!, o);
-    else if (command === 'list' && !p.length) result = app.list(o);
-    else if (command === 'show' && p.length === 1) result = app.find(p[0]!, o);
-    else if (command === 'project' && sub === 'link' && p.length === 1) result = app.link(p[0]!, !!o.replace);
-    else if (command === 'adopt' && p.length === 1) result = app.adopt(p[0]!, o['if-match']);
-    else if (command === 'update' && p.length === 1) {
-      if (!o.file || o.stdin || !o['if-match']) fail('Update requires --file and --if-match', 2);
-      result = app.update(p[0]!, input(o) as string, o['if-match'], o);
+    if (key === 'quiver add') result = app.capture(text!, o);
+    else if (key === 'quiver list') result = app.list(o, !!o['all-projects']);
+    else if (key === 'nock') result = app.load(p[0]!, o);
+    else if (key === 'project link') result = app.link(p[0]!, !!o.replace);
+    else if (key === 'quest') {
+      const prefix = await resolveProjectPrefix(o.prefix, app.prefixForQuest(p[0]!, o.project), !!process.stdin.isTTY && !!process.stderr.isTTY && !o.json);
+      result = app.quest(p[0]!, o.project, !!o.link, prefix);
     }
-    else if ((command === 'done' || command === 'reopen') && p.length === 1) result = app.complete(p[0]!, command === 'done', o['if-match'], o);
-    else if (command === 'checkpoint' && p.length === 1) result = app.checkpoint(p[0]!, input(o, [], true) as Buffer, o['if-match'], o);
-    else if (command === 'artifact' && sub === 'list' && p.length === 1) result = app.artifactList(p[0]!, o);
-    else if (command === 'artifact' && (sub === 'add' || sub === 'replace') && p.length === (sub === 'add' ? 1 : 2)) {
-      const name = sub === 'replace' ? p[1]! : o.name ?? (o.file ? basename(o.file) : undefined);
-      if (!name) fail('Artifact stdin requires --name', 2);
-      result = app.artifactWrite(p[0]!, name, input(o, [], true) as Buffer, sub === 'replace', o['if-match'], o);
+    else if (key === 'adopt') result = app.adopt(p[0]!, o['if-match']);
+    else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], o);
+    else if (key === 'done' || key === 'reopen') result = app.complete(p[0]!, key === 'done', o['if-match'], o);
+    else if (key === 'checkpoint') result = app.checkpoint(p[0]!, input(o, [], true) as Buffer, o['if-match'], o);
+    else if (key === 'artifact list') result = app.artifactList(p[0]!, o);
+    else if (key === 'fletch' || key === 'artifact replace') {
+      const name = key === 'artifact replace' ? p[1]! : o.name ?? (o.file ? basename(o.file) : undefined);
+      if (!name) fail('Fletch stdin requires --name', 2);
+      result = app.artifactWrite(p[0]!, name, input(o, [], true) as Buffer, key === 'artifact replace', o['if-match'], o);
     }
-    else if (command === 'route' && p.length === 1) result = app.route(p[0]!, o, o['if-match']);
+    else if (key === 'route') result = app.route(p[0]!, o, o['if-match']);
     else fail('Invalid command or arguments', 2);
   }
   if (o.json) console.log(JSON.stringify(result));
+  else if (key === 'nock') {
+    const task = result as ReturnType<Shortbow['load']>;
+    console.log(`# Task ${task.id}\n${task.path}\nSHA-256 ${task.hash}\n\n${task.content}`);
+    console.log(`\n## Project context\n${task.project_content ?? 'No project context.'}`);
+    console.log(`\n## Latest checkpoint\n${task.checkpoint_content ?? 'No checkpoint.'}`);
+    console.log(`\n## Artifacts\n${task.artifacts.length ? task.artifacts.join('\n') : 'No artifacts.'}`);
+  }
   else if (Array.isArray(result)) for (const row of result) console.log(`${row.name ?? row.id ?? 'pending'} ${row.path}`);
   else { const r = result as Record<string, unknown>; console.log(r.path ?? JSON.stringify(result)); if (r.warning) console.error(r.warning); }
 }

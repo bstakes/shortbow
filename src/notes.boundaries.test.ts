@@ -7,7 +7,7 @@ for (const extra of valid) for (const n of ['\n', '\r\n']) test(`SB-C3 source ra
   expect(completionText(parseNote(raw), true)).toBe(raw.replace('done: false', 'done: true'));
   expect(completionText(parseNote(completionText(parseNote(raw), true)), false)).toBe(raw);
   const mobile = `---${n}${extra.replaceAll('\n', n)}${n}---${n}Body  bytes${n}`;
-  const adopted = adoptText(parseNote(mobile)); expect(adopted).toContain(mobile.slice(4 + (n.length - 1)));
+  const adopted = adoptText(parseNote(mobile), () => 'T-00001'); expect(adopted).toContain(mobile.slice(4 + (n.length - 1)));
   expect(identity(parseNote(adopted))!.done).toBe(false);
   expect(updateText(parseNote(raw), 'Brief')).toContain(extra.replaceAll('\n', n));
 });
@@ -21,5 +21,5 @@ test('SB-C3 opaque unknown aliases and complex keys remain readable, not mutable
   expect(() => completionText(parseNote(raw), true)).toThrow();
 });
 test('SB-C3 flow frontmatter cannot be adopted by inserting block fields', () => {
-  expect(() => adoptText(parseNote('---\n{custom: keep}\n---\nBody\n'))).toThrow();
+  expect(() => adoptText(parseNote('---\n{custom: keep}\n---\nBody\n'), () => 'T-00001')).toThrow();
 });

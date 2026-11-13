@@ -89,7 +89,7 @@ export function editable(note: Note) {
         !['true', 'false', 'TRUE', 'FALSE', 'True', 'False'].includes(value.source!))) fail('Unsafe completion field layout');
   }
 }
-export function adoptText(note: Note) {
+export function adoptText(note: Note, allocateId: () => string) {
   editable(note);
   const m = note.metadata;
   if (m.kind !== undefined && m.kind !== 'task') fail('Cannot adopt a non-task');
@@ -97,7 +97,7 @@ export function adoptText(note: Note) {
   if (m.done !== undefined && typeof m.done !== 'boolean') fail('Invalid completion');
   const additions: string[] = [];
   if (m.kind === undefined) additions.push('kind: task');
-  if (m.id === undefined) additions.push(`id: ${freshId()}`);
+  if (m.id === undefined) additions.push(`id: ${allocateId()}`);
   if (m.done === undefined) additions.push('done: false');
   if (!additions.length) return note.raw;
   const n = note.newline;

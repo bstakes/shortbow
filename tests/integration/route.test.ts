@@ -3,26 +3,36 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
+import { captured } from '../../src/notes.ts';
 import { journalPath, type RouteBoundary } from '../../src/route.ts';
 import { Failure, hash } from '../../src/storage.ts';
 
 let root: string, app: Shortbow;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-unit-')); app = new Shortbow(join(root, 'work')); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-unit-')); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('foo', undefined, false, 'FO'); app.quest('other', undefined, false, 'OT'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+function legacyTask(text: string) {
+  const path = join(app.prepare(null), 'legacy.md');
+  writeFileSync(path, captured(text, 'T-legacy'));
+  return app.find('T-legacy');
+}
 const bytes = (path: string) => readFileSync(path);
-function fixture() {
-  const task = app.capture('Request\nwith exact wording', { general: true });
+function fixture(legacy = true) {
+  const task = legacy ? legacyTask('Request\nwith exact wording') : app.capture('Request\nwith exact wording', { project: 'inbox' });
   app.checkpoint(task.id!, Buffer.from('Continue here\n'), undefined);
   app.artifactWrite(task.id!, 'binary.dat', Buffer.from([0, 255, 7, 128]), false, undefined);
   return task;
 }
-for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as RouteBoundary[]) {
-  test(`route resumes after an interruption at ${boundary} using a new instance`, () => {
-    const task = fixture(), original = bytes(task.path);
+for (const legacy of [false, true]) for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as RouteBoundary[]) {
+  test(`${legacy ? 'legacy' : 'prefix-bearing'} route resumes after an interruption at ${boundary} using a new instance`, () => {
+    const task = fixture(legacy), original = bytes(task.path);
+    expect(task.id).toBe(legacy ? 'T-legacy' : 'T-IN00001');
     const interrupt = (at: RouteBoundary) => { if (at === boundary) throw new Error('simulated interruption'); };
     expect(() => app.route(task.id!, { project: 'foo' }, task.hash, interrupt)).toThrow('simulated interruption');
     expect(existsSync(journalPath(app.root, task.id!))).toBe(true);
     const next = new Shortbow(app.root).route(task.id!, { project: 'foo' }, task.hash);
+    expect(next.id).toBe(task.id);
+    expect(next.hash).toBe(task.hash);
+    expect(next.project).toBe('foo');
     expect(bytes(next.path)).toEqual(original);
     expect(bytes(join(dirname(next.path), task.id!, 'binary.dat'))).toEqual(Buffer.from([0, 255, 7, 128]));
     expect(bytes(next.checkpoint_path!)).toEqual(Buffer.from('Continue here\n'));
@@ -55,7 +65,7 @@ test('failure after moving support retains the sole copies, refuses new routes a
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, at => { if (at === 'support-moved') throw new Error('I/O failure'); })).toThrow('I/O failure');
   expect(existsSync(task.path)).toBe(true);
   expect(existsSync(join(app.root, 'projects/foo/tasks', task.id!, 'binary.dat'))).toBe(true);
-  expect(() => app.route(task.id!, { general: true }, task.hash)).toThrow('original destination');
+  expect(() => app.route(task.id!, { project: 'other' }, task.hash)).toThrow('original destination');
   expect(() => app.route(task.id!, { project: 'foo' }, hash('stale'))).toThrow('Stale');
   expect(app.route(task.id!, { project: 'foo' }, task.hash).id).toBe(task.id);
 });

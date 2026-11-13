@@ -3,14 +3,20 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
+import { captured } from '../../src/notes.ts';
 import { briefMarkers, completionText, parseNote } from '../../src/notes.ts';
 import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
-beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'shortbow-ownership-'))); app = new Shortbow(join(root, 'work')); });
+beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'shortbow-ownership-'))); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('source', undefined, false, 'SO'); app.quest('target', undefined, false, 'TG'); app.quest('right', undefined, false, 'RI'); app.quest('third', undefined, false, 'TH'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+function legacyTask(text: string) {
+  const path = join(app.prepare(null), 'legacy.md');
+  writeFileSync(path, captured(text, 'T-legacy'));
+  return app.find('T-legacy');
+}
 function put(path: string, bytes: string | Uint8Array) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes); }
 function cli(args: string[], cwd = root, extra: Record<string, string> = {}) {
-  put(join(root, 'config/shortbow/config.json'), JSON.stringify({ work_root: app.root }));
+  put(join(root, 'config/shortbow/config.json'), JSON.stringify({ work_root: app.root, default_project: 'inbox' }));
   const env: Record<string, string | undefined> = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
   for (const key of Object.keys(env)) if (key.startsWith('GIT_') && !['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'].includes(key)) delete env[key];
   const commandLength = args[0] === 'project' ? 2 : 1;
@@ -23,23 +29,23 @@ function tree(path: string): unknown[] {
     return entry.isSymbolicLink() ? [[name, 'link', readlinkSync(p)]] : entry.isDirectory() ? [[name, 'directory'], ...tree(p)] : [[name, hash(readFileSync(p))]];
   });
 }
-for (const general of [false, true]) for (const collision of ['file', 'directory', 'live-link', 'dangling-link']) test(`SB-F1 fresh ${general ? 'General' : 'project'} route rejects ${collision} without writes`, () => {
-  const task = app.capture('Keep source', general ? { project: 'source' } : { general: true });
+for (const legacy of [false, true]) for (const collision of ['file', 'directory', 'live-link', 'dangling-link']) test(`SB-F1 fresh ${legacy ? 'legacy' : 'project'} source route rejects ${collision} without writes`, () => {
+  const task = legacy ? legacyTask('Keep source') : app.capture('Keep source', { project: 'source' });
   app.checkpoint(task.id!, Buffer.from('Keep resume'), undefined);
   app.artifactWrite(task.id!, 'data.bin', Buffer.from([0, 255, 10]), false, undefined);
-  const folder = app.folder(general ? null : 'target'), to = join(folder, basename(task.path)), outside = join(root, 'outside.md');
+  const folder = app.folder('target'), to = join(folder, basename(task.path)), outside = join(root, 'outside.md');
   mkdirSync(folder, { recursive: true });
   if (collision === 'file') put(to, 'Unrelated note');
   else if (collision === 'directory') put(join(to, 'keep'), 'Unrelated bytes');
   else { if (collision === 'live-link') put(outside, 'Keep target'); symlinkSync(outside, to); }
   const before = tree(root);
-  try { app.route(task.id!, general ? { general: true } : { project: 'target' }, task.hash); throw Error('Route accepted collision'); }
+  try { app.route(task.id!, { project: 'target' }, task.hash); throw Error('Route accepted collision'); }
   catch (error) { expect((error as { code?: number }).code).toBe(3); }
   expect(tree(root)).toEqual(before);
   expect(existsSync(join(app.root, '.shortbow/routes'))).toBe(false);
 });
 test('SB-F1 successful route and repeated route preserve definition and support', () => {
-  const task = app.capture('Keep source', { general: true });
+  const task = legacyTask('Keep source');
   app.checkpoint(task.id!, Buffer.from('Resume'), undefined);
   const moved = app.route(task.id!, { project: 'target' }, task.hash);
   expect(moved.content).toBe(task.content); expect(readFileSync(moved.checkpoint_path!, 'utf8')).toBe('Resume');
@@ -47,8 +53,8 @@ test('SB-F1 successful route and repeated route preserve definition and support'
 });
 for (const eol of ['\n', '\r\n']) for (const identified of [false, true]) for (const done of [undefined, false, true]) test(`SB-F2 opaque status adoption EOL=${eol.length} identified=${identified} done=${done}`, () => {
   const raw = ['---', ...(identified ? ['kind: task', 'id: T-mobile'] : []), 'status: done # user data', ...(done === undefined ? [] : [`done: ${done}`]), "'custom:key': [one, two]", '---', 'Keep body', ''].join(eol);
-  const path = join(app.prepare(null), 'mobile.md'); put(path, raw);
-  if (!identified || done !== undefined) expect(app.list({ general: true })[0]!.done).toBe(done === true);
+  const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md'); put(path, raw);
+  if (!identified || done !== undefined) expect(app.list(identified ? { general: true } : { project: 'inbox' })[0]!.done).toBe(done === true);
   expect(() => app.adopt(path, hash('old'))).toThrow('Stale'); expect(readFileSync(path, 'utf8')).toBe(raw);
   const adopted = app.adopt(path, hash(raw)), after = readFileSync(path, 'utf8');
   expect(adopted.done).toBe(done === true); expect(after).toContain(raw.slice(3 + eol.length));
@@ -57,15 +63,15 @@ for (const eol of ['\n', '\r\n']) for (const identified of [false, true]) for (c
   const completed = completionText(parseNote(after), true); expect(completed).toContain('status: done # user data' + eol);
 });
 for (const status of ['"done"', '[done, captured]', '{custom: value}', '|\n  done\n  blocked', 'null']) test(`SB-F2 status has no field-specific schema: ${status}`, () => {
-  const path = join(app.prepare(null), 'mobile.md'), raw = `---\n"status": ${status}\n---\nKeep body\n`; put(path, raw);
+  const path = join(app.prepare('inbox'), 'mobile.md'), raw = `---\n"status": ${status}\n---\nKeep body\n`; put(path, raw);
   const adopted = app.adopt(path, hash(raw)); expect(adopted.done).toBe(false); expect(adopted.content).toContain(raw.slice(4)); expect(app.adopt(path, adopted.hash).content).toBe(adopted.content);
 });
 for (const metadata of ['done: "false"', 'done: null', 'done: false\ndone: true', 'custom: &anchor value', 'status: one\nstatus: two']) test(`SB-F2 invalid declared done/unsafe metadata stays rejected: ${metadata}`, () => {
-  const path = join(app.prepare(null), 'mobile.md'), raw = `---\nstatus: arbitrary\n${metadata}\n---\nKeep\n`; put(path, raw);
+  const path = join(app.prepare('inbox'), 'mobile.md'), raw = `---\nstatus: arbitrary\n${metadata}\n---\nKeep\n`; put(path, raw);
   expect(() => app.adopt(path, hash(raw))).toThrow(); expect(readFileSync(path, 'utf8')).toBe(raw);
 });
 for (const variant of ['loose', 'inline', 'damaged', 'exact', 'bare', 'other-token']) test(`SB-F3 pre-save brief ownership safety: ${variant}`, () => {
-  const task = app.capture('Original <!-- shortbow marker-like capture -->', { general: true });
+  const task = legacyTask('Original <!-- shortbow marker-like capture -->');
   const first = app.update(task.id!, 'Valid brief', task.hash), token = parseNote(first.content).metadata.shortbow_brief as string;
   put(task.path, first.content + '\n## Unknown\nKeep  bytes\n');
   const current = app.find(task.id!), text = variant === 'loose' ? `<!-- shortbow owned ${token} -->` : variant === 'inline' ? `Prose <!--shortbow owned ${token} --> text` : variant === 'damaged' ? `<!-- shortbow:brie:${token}` : variant === 'exact' ? briefMarkers(token).start : variant === 'bare' ? `Bare ${token}\n<!-- ${token} -->` : '<!-- shortbow owned T-00000000-0000-0000-0000-000000000000 -->';
@@ -99,6 +105,7 @@ for (const output of ['relative\n', '/missing-terminator', '\n', '/somewhere\u00
   const fake = join(root, 'bin/git'); put(fake, '#!/bin/sh\nprintf "$FAKE_ROOT"\n');
   // Executable mode is fixture-only; no Git writes are used.
   chmodSync(fake, 0o755);
+  const before = tree(app.root);
   const r = cli(['project', 'link', 'target'], root, { PATH: dirname(fake) + ':' + process.env.PATH, FAKE_ROOT: output.includes('\u0000') ? '/somewhere\\000\n' : output.includes('\xff') ? '/bad\\377\n' : output });
-  expect(r.exitCode).toBe(1); expect(r.stdout.length).toBe(0); expect(existsSync(app.root)).toBe(false);
+  expect(r.exitCode).toBe(1); expect(r.stdout.length).toBe(0); expect(tree(app.root)).toEqual(before);
 });
