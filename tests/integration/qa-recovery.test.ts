@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
 import { journalPath, type RouteBoundary } from '../../src/route.ts';
-import { captured, completionText, parseNote } from '../../src/notes.ts';
+import { captured } from '../../src/notes.ts';
 import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-repair-02-')); app = new Shortbow(join(root, 'work')); });
@@ -63,9 +63,6 @@ test('SB-R4 unknown quoted metadata is preserved across the mobile lifecycle', (
   const adopted = app.adopt(path, hash(readFileSync(path))); expect(cli(['show', adopted.id!]).exitCode).toBe(0);
   app.complete(adopted.id!, true, undefined); app.complete(adopted.id!, false, undefined); app.update(adopted.id!, 'Brief', hash(readFileSync(path)));
   expect(readFileSync(path, 'utf8')).toContain(extra); expect(readFileSync(path, 'utf8')).toContain(body);
-});
-for (const field of ['"id": T-other', '"\\u0069d": T-other', '? id\n: T-other', 'id: T-other', '<<: {id: T-other}', '"<<": {id: T-other}', 'custom: &a {id: T-other}\nother: *a', '"done": true', '"shortbow_brief": T-other']) test(`SB-R4 reserved/merge/alias guard ${field}`, () => {
-  expect(() => completionText(parseNote(captured('Keep', 'T-safe').replace('done: false', `done: false\n${field}`)), true)).toThrow();
 });
 test('SB-R5 isolate unsafe discovery entries but reject explicit scopes and writes', () => {
   const task = app.capture('Keep', { project: 'foo' }); const general = app.prepare(null);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { create, guardedReplace, hash } from '../../src/storage.ts';
+import { create, guardedReplace, hash } from './storage.ts';
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-storage-')); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));

@@ -95,7 +95,7 @@ Route changes a task's destination while preserving ID, filename, definition byt
 
 ## Verification and delivery
 
-The parent owns `tests/acceptance.test.ts` and this contract. Implementation delegates cannot change these files or the original inputs. A writer may add tests under `tests/unit/` and make source, package, README, and example changes in its declared scope.
+The parent owns `tests/acceptance.test.ts` and this contract. Implementation delegates cannot change these files or the original inputs. A writer may add unit tests beside the source files they support and integration, smoke, or end-to-end tests under `tests/`, and make source, package, README, and example changes in its declared scope.
 
 Run a focused failing capture acceptance check before source exists. Implement and verify in dependency order: configuration/routing/capture/discovery, then definition/completion/adoption, then supporting files and routing moves. Each increment must pass its focused tests before depending on it. Record failures and reruns.
 

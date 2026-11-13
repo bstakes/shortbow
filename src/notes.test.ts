@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { adoptText, briefMarkers, captured, completionText, identity, parseNote, updateText } from '../../src/notes.ts';
+import { adoptText, briefMarkers, captured, completionText, identity, parseNote, updateText } from './notes.ts';
 
 const original = updateText(parseNote(captured('Original request', 'T-unit')), 'Initial brief');
 const { start: BRIEF_START, end: BRIEF_END } = briefMarkers(parseNote(original).metadata.shortbow_brief as string);

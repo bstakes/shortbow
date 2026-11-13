@@ -41,6 +41,8 @@ bun run typecheck
 bun run build                     # build only, to dist/shortbow
 ```
 
+Unit tests live beside the modules they test in `src/`, using names such as `notes.test.ts` and `notes.boundaries.test.ts`. Integration tests live in `tests/integration/`; acceptance, installation, smoke, and end-to-end tests stay under `tests/`. Run `bun test src` for unit tests, `bun test tests` for integration and end-to-end checks, or `bun test` for everything.
+
 The sole runtime package is pinned `yaml@2.9.1` (ISC). Bun bundles it into the standalone executable. Notes are parsed structurally and edited by source range, never reserialized.
 
 ## Configuration and repository linking

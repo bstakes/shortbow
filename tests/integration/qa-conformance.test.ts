@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { adoptText, completionText, parseNote, updateText } from '../../src/notes.ts';
 import { Shortbow } from '../../src/shortbow.ts';
 import { hash } from '../../src/storage.ts';
 
@@ -91,12 +90,6 @@ for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for 
     app.complete(adopted.id!, false, reopened.hash);
     expect(readFileSync(path, 'utf8')).toBe(reopenedText);
     expect(() => app.complete(adopted.id!, true, adopted.hash)).toThrow('Stale');
-  });
-}
-for (const field of ['done: "True"', 'done: yes', 'done: 1', 'done: null', 'done: [true]', 'done: &b true', 'done: true\ndone: false', '"done": true', 'done: >\n  true', 'done: true\nx: &x yes\ny: *x', 'done: true\n<<: { x: yes }']) {
-  test(`SB-E2 unsafe completion remains rejected: ${field}`, () => {
-    const note = parseNote(`---\nkind: task\nid: T-mobile\n${field}\n---\nKeep\n`);
-    for (const action of [() => adoptText(note), () => updateText(note, 'Brief'), () => completionText(note, true)]) expect(action).toThrow();
   });
 }
 for (const id of ['mytask', '42', 'T-', 'null', '[T-mobile]']) test(`SB-E3 malformed stored ID ${id} is operational`, () => {
