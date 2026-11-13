@@ -7,6 +7,7 @@
   "bin": { "shortbow": "./src/cli.ts" },
   "scripts": {
     "shortbow": "bun run src/cli.ts",
+    "install:cli": "bun run scripts/install.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "build": "bun build src/cli.ts --compile --outfile dist/shortbow"

@@ -4,9 +4,33 @@ A standalone TypeScript/Bun CLI for local Markdown task records. Shortbow saves 
 
 **This README documents the new CLI.** `shortbow-starter/` is the unchanged historical Pi starter. Its lifecycle statuses, uppercase layout, templates, and Pi configuration are not requirements or configuration sources for this CLI. Nothing is migrated automatically.
 
-## Run
+## Install
 
-Use the locally installed Bun and development dependencies:
+From this checkout, with Bun installed:
+
+```sh
+bun install
+bun run install:cli
+shortbow config show --json
+```
+
+This compiles a standalone executable to `~/.local/bin/shortbow`. Once installed, it needs neither Bun nor this checkout and works from any directory. Re-run `bun run install:cli` after updating the source to replace the installed executable.
+
+If `~/.local/bin` is not on your PATH, add this to your shell startup file, such as `~/.zshrc`, then open a new terminal:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To choose a different installation prefix:
+
+```sh
+bun run install:cli --prefix /your/prefix  # installs /your/prefix/bin/shortbow
+```
+
+The prefix must be writable, and its `bin` directory must be on PATH. To uninstall, remove the installed `shortbow` executable. Configuration and task files are left untouched.
+
+## Development
 
 ```sh
 bun run src/cli.ts config set --work-root /absolute/path/to/vault/work
@@ -14,13 +38,7 @@ bun run shortbow -- config show --json
 bun run shortbow -- capture --json "Add a preview before importing"
 bun test
 bun run typecheck
-```
-
-Optional standalone executable (no Bun runtime required afterward):
-
-```sh
-bun run build                     # dist/shortbow
-./dist/shortbow config show --json
+bun run build                     # build only, to dist/shortbow
 ```
 
 The sole runtime package is pinned `yaml@2.9.1` (ISC). Bun bundles it into the standalone executable. Notes are parsed structurally and edited by source range, never reserialized.
