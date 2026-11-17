@@ -11,6 +11,9 @@ From this checkout, with Bun installed:
 ```sh
 bun install
 bun run install:cli
+shortbow init
+shortbow quest "Shortbow" --prefix SB
+shortbow config set --default-project shortbow
 shortbow config show --json
 ```
 
@@ -33,9 +36,11 @@ The prefix must be writable, and its `bin` directory must be on PATH. To uninsta
 ## Development
 
 ```sh
-bun run src/cli.ts config set --work-root /absolute/path/to/vault/work
+bun run src/cli.ts init --work-root /absolute/path/to/vault/work
+bun run shortbow -- quest "Shortbow" --prefix SB --json
+bun run shortbow -- config set --default-project shortbow
 bun run shortbow -- config show --json
-bun run shortbow -- capture --json "Add a preview before importing"
+bun run shortbow -- quiver add --json "Add a preview before importing"
 bun test
 bun run typecheck
 bun run build                     # build only, to dist/shortbow
@@ -47,7 +52,9 @@ The sole runtime package is pinned `yaml@2.9.1` (ISC). Bun bundles it into the s
 
 ## Configuration and repository linking
 
-There is exactly one application configuration: `$XDG_CONFIG_HOME/shortbow/config.json`, or `~/.config/shortbow/config.json` when XDG_CONFIG_HOME is unset. `config set --work-root <absolute-path>` deliberately creates/updates this file, preserving unrelated keys. `config show --json` reports its exact path and absolute `work_root`. Old `~/.pi/agent/shortbow.json` files are never consulted.
+Run `shortbow init` before your first command. It creates configuration with `~/shortbow` as the storage root. To use another location, run `shortbow init --work-root /absolute/path/to/vault/work`. Storage directories are created as needed when you add tasks or projects. Init refuses to overwrite an existing config.
+
+The application config is `$XDG_CONFIG_HOME/shortbow/config.json`, or `~/.config/shortbow/config.json` when XDG_CONFIG_HOME is unset. It contains absolute `work_root` and optional `default_project`. Create a project, then select it with `config set --default-project shortbow`. There is no built-in General project. `config set --work-root <absolute-path>` changes storage; either setter preserves unrelated keys. `config show --json` reports its exact path, work root, and selected default, null when unset. Old Pi configs are never consulted. Capturing or listing without an explicit project or repository marker requires a usable configured default.
 
 From a Git checkout (including a linked worktree or a nested directory):
 
@@ -56,60 +63,93 @@ bun run shortbow -- project link foobar --json
 bun run shortbow -- project link other --replace --json
 ```
 
-This writes only the actual Git root's `.shortbow.json` plus necessary project storage. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid existing markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several repos may use the same ID. No global repository registry, commit, or remote operation is involved.
+The selected project must already exist and have a prefix. Linking writes the actual Git root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several repos may use the same project. No global repository registry, commit, or remote operation is involved.
+
+## Project bootstrap
+
+```sh
+shortbow quest "Shortbow"                      # prompts for the required prefix
+shortbow quest "Shortbow" --prefix SB --link
+shortbow quest "Project Name" --project custom-id --prefix PN --json
+```
+
+This creates `projects/shortbow/PROJECT.md` and an empty `tasks/` directory under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
+
+Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the current Git root, including from nested directories. Without it, quest leaves repository bindings alone. Conflicting bindings require `project link <id> --replace`; invalid markers and missing repositories fail before project creation.
+
+JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
 
 ## Storage
 
 Relative to `work_root`:
 
 ```text
-projects/foobar/PROJECT.md
-projects/foobar/tasks/T-<uuid>.md    # authoritative definition
-projects/foobar/tasks/T-<uuid>/     # optional, stable-ID support folder
-  resume.md                        # current checkpoint only
-  research.md                      # example artifact
-unassigned/T-<uuid>.md              # General
-unassigned/T-<uuid>/                # optional General support
+projects/shortbow/PROJECT.md
+projects/shortbow/tasks/T-SB00001.md  # authoritative definition
+projects/shortbow/tasks/T-SB00001/   # optional support folder
+  resume.md                          # current checkpoint only
+  research.md                        # example artifact
+.shortbow/prefixes/SB               # permanent project prefix ownership
+.shortbow/task-ids/T-SB00001         # permanent ID reservation
+unassigned/                        # legacy records only, never new captures
 ```
 
-Base directories are lowercase; stable-ID support folders use the ID exactly. Capture creates a definition and, for a new project, a minimal `PROJECT.md`, but no empty current-brief form, brief ownership metadata, support folder, or template hierarchy. Flat definitions let mobile notes stay in place; a directory-per-task model would require relocating ordinary mobile captures. Titles can change independently of IDs and filenames.
+Project directories use lowercase IDs; support folders use the exact task ID. Capture creates only the definition and its ID reservation, without an empty planning form or support folder. Flat definitions let mobile notes stay in place. Titles can change independently of IDs and filenames.
+
+Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`. Other prefixes start independently at `00001`. Capture uses the resolved project's properties; adoption uses its containing project. Existing GUID and numeric IDs remain valid. Routing preserves the ID and original prefix even when the task changes projects. Matching-prefix task IDs, occupied paths, and permanent reservations prevent reuse, including after deletion or restart. Keep `.shortbow/prefixes/` and `.shortbow/task-ids/` when backing up or moving storage. Failed saves can leave gaps. Exhaustion fails for that prefix without wrapping. Exclusive claims and reservations coordinate local CLI processes, not independent syncing devices.
 
 ## Commands
 
+Run `shortbow --help` for usage, commands, and options. Command and group forms such as `shortbow draw --help` and `shortbow quiver --help` show the same reference without reading configuration or changing files.
+
 Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
 
+- `quiver list` uses an explicit project, the repository marker, or configured default, in that order. `--all-projects` includes every project and legacy unassigned records.
+- `quest "Project Name"` bootstraps a project from the project brief template.
+- `quiver add` captures a thought without planning it.
+- `nock` loads a task's definition, project context, latest checkpoint, and artifact list for work.
+- `draw` saves a preparation brief that clarifies the intended outcome, defines what done means, and sketches an approach where needed.
+- `fletch` adds supporting material such as research, examples, screenshots, or evidence.
+
+Existing names remain aliases: `list` for `quiver list`, `capture` for `quiver add`, `show` for `nock`, `update` for `draw`, and `artifact add` for `fletch`. Other commands are unchanged.
+
 ```sh
-bun run shortbow -- capture [--general | --project foo] --json "A thought"
-bun run shortbow -- capture [--general | --project foo] --stdin --json < thought.md
-bun run shortbow -- capture [--general | --project foo] --file thought.md --json
-bun run shortbow -- capture --json -- --literal-flag text
-bun run shortbow -- list [--general | --project foo] --json
-bun run shortbow -- show T-ID [--general | --project foo] --json
-bun run shortbow -- adopt /absolute/path/to/work/unassigned/mobile.md --if-match HASH --json
-bun run shortbow -- update T-ID --file brief.md --if-match HASH [--general | --project foo] --json
-bun run shortbow -- done T-ID [--if-match HASH] [--general | --project foo] --json
-bun run shortbow -- reopen T-ID [--if-match HASH] [--general | --project foo] --json
-bun run shortbow -- checkpoint T-ID --stdin [--if-match HASH] [--general | --project foo] --json < handoff.md
-bun run shortbow -- checkpoint T-ID --file handoff.md [--if-match HASH] --json
-bun run shortbow -- artifact add T-ID --file sample.bin [--name sample.bin] [--general | --project foo] --json
-bun run shortbow -- artifact add T-ID --stdin --name research.md --json < research.md
-bun run shortbow -- artifact list T-ID [--general | --project foo] --json
-bun run shortbow -- artifact replace T-ID research.md --file revised.md --if-match HASH [--general | --project foo] --json
-bun run shortbow -- artifact replace T-ID research.md --stdin --if-match HASH --json < revised.md
-bun run shortbow -- route T-ID (--project foo | --general) --if-match HASH --json
+bun run shortbow -- quest "Project Name" --prefix PN [--project custom-id] --json
+bun run shortbow -- config set --default-project custom-id --json
+bun run shortbow -- quiver add [--project foo] --json "A thought"
+bun run shortbow -- quiver add [--project foo] --stdin --json < thought.md
+bun run shortbow -- quiver add [--project foo] --file thought.md --json
+bun run shortbow -- quiver add --json -- --literal-flag text
+bun run shortbow -- quiver list [--unassigned | --project foo | --all-projects] --json
+bun run shortbow -- nock T-ID [--unassigned | --project foo] --json
+bun run shortbow -- adopt /absolute/path/to/work/projects/foo/tasks/mobile.md --if-match HASH --json
+bun run shortbow -- draw T-ID --file brief.md --if-match HASH [--project foo] --json
+bun run shortbow -- done T-ID [--if-match HASH] [--project foo] --json
+bun run shortbow -- reopen T-ID [--if-match HASH] [--project foo] --json
+bun run shortbow -- checkpoint T-ID --stdin [--if-match HASH] --json < handoff.md
+bun run shortbow -- fletch T-ID --file sample.bin [--name sample.bin] --json
+bun run shortbow -- artifact list T-ID [--project foo] --json
+bun run shortbow -- artifact replace T-ID research.md --file revised.md --if-match HASH --json
+bun run shortbow -- route T-ID --project foo --if-match HASH --json
 ```
 
 Square brackets and parentheses above describe alternatives; do not type them literally.
 
-Capture routing is **explicit destination → current repo marker → General**. Overrides affect only one invocation. Invalid/contradictory routing, a missing `--project` value with usable literal/stdin/file input, or a malformed marker saves usable text once in General with a `warning`, exit 0, and the actual saved path. Explicit valid destinations bypass the marker entirely. Other commands reject invalid scopes. Capture never plans or executes the thought.
+Capture routing is explicit project, then current repository marker, then configured `default_project`. Overrides affect only one invocation. Invalid/repeated project routing, missing `--project` values with usable input, or malformed markers can save once in a valid configured default with a warning. Without a usable default, the command fails without inventing a destination. Unknown or prefixless projects require setup, not implicit creation. Explicit valid projects bypass marker and default. Other commands reject invalid scopes. Capture never plans or executes the thought.
 
-List uses the explicit destination or current repository default. Unscoped ID operations search all known destinations; a supplied scope constrains lookup. Duplicate IDs fail rather than choosing one. List/show do not write or adopt. Show returns definition content, exact hash, project brief path, optional checkpoint path, and artifact paths without loading artifact contents. Artifact list returns `{ name, path, hash }` entries; human rows show artifact names and paths. Malformed discovery entries are skipped with path-specific stderr diagnostics, without hiding valid tasks. An entry that may carry the requested ID still blocks that ID operation; duplicate IDs remain errors.
+`--all-projects` bypasses both marker and default and cannot be combined with narrower scopes. `--unassigned` selects legacy `unassigned/` records; `--general` remains a deprecated alias for this legacy selector, not a default project. Neither is a capture or route destination. Global ID operations search all known destinations, including legacy records. Explicit scopes constrain lookup; duplicate IDs fail rather than choosing one.
+
+Listing and `nock` do not write or adopt. `nock` returns definition content, exact hash, project brief path and `project_content`, optional checkpoint path and `checkpoint_content`, and artifact paths without loading artifact contents. Missing context is null; unsafe or unreadable context is diagnosed and returned as null. Human output shows the loaded text and artifact paths.
+
+Artifact list returns `{ name, path, hash }` entries; human rows show artifact names and paths. Malformed discovery entries are skipped with path-specific stderr diagnostics, without hiding valid tasks. An entry that may carry the requested ID still blocks that ID operation; duplicate IDs remain errors.
 
 ### Mobile adoption and deliberate writes
 
 Ordinary immediate `.md` notes in `unassigned/` or `projects/<id>/tasks/` appear as pending captures (`id: null`, exact `path` and `hash`; completion defaults to false when absent). An existing boolean `done` is authoritative even before adoption; invalid declared completion is diagnosed, not coerced. Explicit non-tasks and nested support Markdown are not tasks. Run `adopt PATH --if-match HASH` to add only missing `kind: task`, stable `id`, and boolean `done` fields. It preserves the filename, existing raw metadata/comments, and body. Repeating adoption with the current hash is safe. Unknown metadata, including `status`, is opaque. Only `done` controls completion. Adoption supplies `done: false` when missing, preserves an existing boolean, and rejects invalid declared `done`.
 
-Capture records store the thought and essential identity/completion metadata without an empty planning form. `update` consumes **brief text**, not replacement frontmatter. The first nonempty update automatically appends an owned Current brief section, including for adopted mobile notes; every original body byte stays intact. No manual delimiter editing is needed.
+A new ID requires a containing prefix-bearing project. Move a pending legacy unassigned note into a project before adoption. Already identified legacy records can still be read, updated, completed, and routed into a registered project without changing their ID.
+
+Capture records store the thought and essential identity/completion metadata without an empty planning form. Prepare Markdown with the intended outcome, observable done criteria, and an approach if useful, then save it with `draw`. The command consumes brief text, not replacement frontmatter; it does not generate a plan or enforce a template. The first nonempty draw automatically appends an owned Current brief section, including for adopted mobile notes; every original body byte stays intact. No manual delimiter editing is needed.
 
 Only once useful brief content exists, Shortbow adds a `shortbow_brief` ownership token in frontmatter and matching whole-line boundary comments. Later updates replace only the content inside that token's boundaries. Originally captured delimiter-looking text is not treated as owned content. Original capture, ID, done state, unknown metadata, and unrelated body content remain untouched. Missing, repeated, damaged, inline, reversed, or injected owned boundaries are rejected, not guessed. Keep the ownership field and boundary comments intact. Bare ownership tokens in brief text are ordinary data. Blank briefs and replacement text containing managed marker syntax are rejected before saving. This includes loose, inline, or damaged Shortbow comments containing the current ownership token. Loose comments with other tokens remain ordinary data. A rejected update leaves the last valid note and its hash unchanged. Duplicate/unsafe identity metadata layouts and lossy UTF-8 rewrites are rejected; BOM-prefixed frontmatter requires manual cleanup.
 
@@ -117,7 +157,7 @@ Only once useful brief content exists, Shortbow adds a `shortbow_brief` ownershi
 
 ### Hashes, routing recovery, and limitations
 
-Hashes are SHA-256 of exact saved bytes (for example, `sha256sum PATH`). Always use the relevant file's hash: definition for update/done/reopen/adopt/route, checkpoint for checkpoint replacement, artifact for artifact replacement. Re-read after a stale error and reconcile changes before retrying. Do not blindly substitute a new hash.
+Hashes are SHA-256 of exact saved bytes, for example from `sha256sum PATH`. Always use the relevant file's hash: definition for draw/update/done/reopen/adopt/route, checkpoint for checkpoint replacement, artifact for artifact replacement. Re-read after a stale error and reconcile changes before retrying. Do not blindly substitute a new hash.
 
 Existing-file writes use adjacent temporary files, recheck current bytes immediately before atomic replacement, and clean temporary files on failure. New files are published with an exclusive local hard-link so existing files cannot be overwritten. Symlinks at/below the configured root are rejected; the configured root's parent ancestry is trusted machine configuration.
 
@@ -129,7 +169,7 @@ Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Saved/completed, including General fallback with warning |
+| 0 | Saved/completed, including configured-default fallback with warning |
 | 1 | Filesystem, configuration, parsing, or operational failure |
 | 2 | Invalid invocation or missing input |
 | 3 | Stale content, collision, conflicting binding, or ambiguous identity |
