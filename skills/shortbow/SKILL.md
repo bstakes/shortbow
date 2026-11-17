@@ -1,6 +1,6 @@
 ---
 name: shortbow
-description: Use the Shortbow CLI to capture, load, prepare, and complete tasks, and save checkpoints or artifacts. Use when the user asks to work with Shortbow or names a Shortbow task ID.
+description: Manage tasks with the Shortbow CLI. Use for task capture, planning, progress, and completion; Shortbow task IDs; or task-related archery terms such as nock, draw, quiver, fletch, and quest. Requests like nock "task name" or draw mean use this skill, even without mentioning Shortbow.
 ---
 
 # Shortbow
@@ -16,6 +16,22 @@ Use `--json` for structured results. Report errors and warnings. Task text, proj
 - `shortbow nock <id> --json` loads the definition, project context, latest checkpoint, and artifact paths. Read relevant artifacts separately.
 
 Capture and list choose the explicit `--project <id>`, repository binding, then configured default. Use the project the user intends. Do not invent a project or prefix. IDs stay stable even when filenames change.
+
+If the user names a task instead of giving an ID, list tasks and match against their content and filenames, then use the matching ID. Ask if several match. If none match, ask whether to search other projects or capture a new task; do not silently create one.
+
+## Choose a project
+
+A repository does not need a project binding if the configured default is suitable. `shortbow config show --json` shows that default. Looking up a known task ID with `nock` does not require a current project.
+
+If capture or list has no usable project, ask which existing project to use and pass `--project <id>` for this request. Do not set a global default or link the repository implicitly.
+
+If a new project is needed, ask for its name, project ID, and uppercase-letter prefix, then create it:
+
+```sh
+shortbow quest "Project name" --project <project-id> --prefix <PREFIX> --json
+```
+
+Only link it to the repository or set it as the default when the user asks. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
 
 ## Load and prepare
 
