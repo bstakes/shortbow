@@ -800,7 +800,7 @@ describe("quest project bootstrap", () => {
     }
     expect(readdirSync(result.tasks_path)).toEqual([]);
     expect(readdirSync(result.archive_path)).toEqual([]);
-    expect(readdirSync(dirname(result.path)).sort()).toEqual(["PROJECT.md", "archive", "tasks"]);
+    expect(readdirSync(dirname(result.path)).sort()).toEqual(["PROJECT.md", "archive", "tasks", "tasks.base"]);
     expect(text(join(dir, ".shortbow.json"))).toBe(marker);
     const task = capture("Work on the new project", ["--project", result.project]);
     const loaded = json<Task & { project_content: string }>(["nock", task.id]);

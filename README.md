@@ -88,11 +88,25 @@ shortbow quest "Shortbow" --prefix SB --link
 shortbow quest "Project Name" --project custom-id --prefix PN --json
 ```
 
-This creates `projects/shortbow/PROJECT.md` and empty sibling `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
+This creates `projects/shortbow/PROJECT.md`, sibling `tasks.base`, and empty `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
 
 Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the current Git root, including from nested directories. Without it, quest leaves repository bindings alone. Conflicting bindings require `project link <id> --replace`; invalid markers and missing repositories fail before project creation.
 
 JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
+
+### Obsidian task views
+
+Open `projects/<id>/tasks.base` in Obsidian with the Bases core plugin enabled. The embedded template adapts the starter's task tables to the current layout:
+
+- Open shows incomplete definitions directly in `tasks/`, including mobile notes without completion metadata.
+- Done shows `done: true` definitions in `tasks/` or `archive/`.
+- All tasks shows definitions in either folder, including archived notes regardless of completion.
+
+The tables show the filename, ID, and editable Done property. Only boolean `done` controls completion; historical `status` values do not. Explicit non-task notes, invalid completion values, and nested support files are excluded. The Base uses its own folder to find tasks, so projects can move without rewriting paths. It is a view, not a task index or CLI dependency.
+
+Check Done in Obsidian, then run `shortbow archive` to move completed notes and their support folders. CLI `done` archives immediately; `reopen` restores the task to Open. New mobile notes need no ID to appear.
+
+`quest` and `healer` create a missing `tasks.base` but never rewrite an existing regular file, even if customized or invalid. To reset the views, move your existing Base aside and rerun either command. No Obsidian plugin is installed or configured by Shortbow.
 
 ### Repair existing projects
 
@@ -102,7 +116,7 @@ shortbow healer --project shortbow --json
 shortbow healer --all-projects --json    # explicitly repair every project
 ```
 
-Healer brings existing projects up to the current directory structure by creating missing `tasks/` and `archive/` folders. It preserves briefs and task contents, and repeating it is safe. It does not move completed tasks, rewrite briefs to match a template, convert historical uppercase layouts, or rebuild prefix/ID reservations.
+Healer brings existing projects up to the current structure by creating missing `tasks/` and `archive/` folders and `tasks.base`. It preserves briefs and task contents, and repeating it is safe. It does not move completed tasks, rewrite briefs to match a template, convert historical uppercase layouts, or rebuild prefix/ID reservations.
 
 Missing or ambiguous metadata, duplicate prefixes, conflicting prefix claims, and unsafe paths are reported for manual resolution without changing that project. Other selected projects can still be repaired. Use `quest ... --prefix <PREFIX>` to explicitly assign a missing prefix. Healer resolves the current project like other project-scoped commands; only `--all-projects` requests broad repair. It still checks all project briefs and permanent prefix claims for conflicts, even when repairing one project.
 
@@ -114,6 +128,7 @@ Relative to `work_root`:
 
 ```text
 projects/shortbow/PROJECT.md
+projects/shortbow/tasks.base         # Obsidian task tables, safe to customize
 projects/shortbow/tasks/T-SB00001.md  # authoritative definition
 projects/shortbow/tasks/T-SB00001/   # optional support folder
   resume.md                          # current checkpoint only

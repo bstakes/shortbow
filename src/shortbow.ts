@@ -5,6 +5,7 @@ import { adoptText, captured, completionText, decodeText, identity, mentionsExac
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from './project.ts';
+import { tasksBase } from './tasks-base.ts';
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
@@ -143,6 +144,11 @@ export class Shortbow {
       if (!lstatSync(path).isFile()) fail(`Project brief collision: ${path}`, 3);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
+  private preflightTasksBase(project: string) {
+    const path = this.ownedDirectory(join(this.root, 'projects', project, 'tasks.base'));
+    if (entryExists(path) && !lstatSync(path).isFile()) fail(`Task Base collision: ${path}`, 3);
+    return path;
+  }
   projectPrefix(project: string): string {
     if (!validProject(project)) fail('Invalid project ID', 2);
     this.preflightBrief(project);
@@ -178,6 +184,7 @@ export class Shortbow {
     this.preflightBrief(project);
     const folder = this.folder(project), archive = this.folder(project, true), path = join(dirname(folder), 'PROJECT.md');
     supportContainer(this.root, archive);
+    const base = this.preflightTasksBase(project);
     const created = !entryExists(path);
     const snapshot = created ? null : readOwned(this.root, path);
     const storedPrefix = snapshot === null ? null : readProjectPrefix(decodeText(snapshot), project);
@@ -193,6 +200,7 @@ export class Shortbow {
     claimProjectPrefix(this.root, prefix, project);
     ensure(this.root, folder);
     ensure(this.root, archive);
+    if (!entryExists(base)) create(this.root, base, tasksBase);
     if (created) create(this.root, path, bytes);
     else if (!bytes.equals(snapshot!)) guardedReplace(this.root, path, bytes, hash(snapshot!));
     const binding = publishLink?.();
@@ -235,9 +243,12 @@ export class Shortbow {
       if (report.issues.length) continue;
       try {
         const folders = [this.folder(report.project), this.folder(report.project, true)];
-        // Preflight both destinations before creating either one. Never replace a collision.
+        // Preflight all destinations before creating anything. Never replace a collision.
         const missing = folders.filter(path => !supportContainer(this.root, path));
+        const base = this.preflightTasksBase(report.project);
+        const missingBase = !entryExists(base);
         for (const path of missing) { ensure(this.root, path); report.created.push(path); }
+        if (missingBase) { create(this.root, base, tasksBase); report.created.push(base); }
       } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
     }
     return selected.map(({ report }) => report);

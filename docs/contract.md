@@ -19,13 +19,14 @@ Initial setup is `init`, `quest "Shortbow" --prefix SB`, then `config set --defa
 Paths relative to the configured work root:
 
 - `projects/<project>/PROJECT.md`, the project brief.
+- `projects/<project>/tasks.base`, optional Obsidian task views created by quest or healer.
 - `projects/<project>/tasks/<capture-filename>.md`, the authoritative task definition.
 - `projects/<project>/tasks/<id>/`, optional support files keyed by stable ID.
 - `projects/<project>/archive/`, completed definitions and their optional `<id>/` support folders, with the same flat layout as `tasks/`.
 - `.shortbow/prefixes/<PREFIX>`, a permanent prefix ownership claim containing its project ID.
 - `.shortbow/task-ids/<id>`, a permanent task-ID reservation.
 
-Project directories use lowercase IDs; stable-ID support folders and prefix claim filenames retain their exact case. Keep `PROJECT.md` as a filename. Capture, route, and repository linking require an existing prefix-bearing project and never invent a project brief. No empty support folders, template hierarchy, history, or Base file is mandatory.
+Project directories use lowercase IDs; stable-ID support folders and prefix claim filenames retain their exact case. Keep `PROJECT.md` as a filename. Capture, route, and repository linking require an existing prefix-bearing project and never invent a project brief. No empty support folders, template hierarchy, history, or Base file is required for task operations.
 
 Compared with a directory per task, flat definitions allow ordinary mobile notes to remain where they were captured. Support can be added without relocating the definition. This existing capture requirement settles the layout choice without implementing two storage models.
 
@@ -39,19 +40,27 @@ Reconcile matching-prefix identities and occupied definition/support names acros
 
 The brief has `kind: project`, the canonical `project` ID, required `prefix`, `status: active`, and an empty `repositories` list. Its sections are Outcome, Current milestone, Milestones, Constraints and accepted decisions, Repositories and context, and Completion condition. The milestone table contains editable examples, not required stages. Embed the template in the CLI; do not depend on historical inputs or a checkout at runtime.
 
-Create only missing storage. Repeat calls with the existing prefix preserve brief bytes and tasks. An explicit quest may add missing prefix metadata to a legacy brief, preserving its original metadata, comments, body, and line endings under a hash guard. Never change an existing prefix. Reject unsafe metadata, duplicate prefixes, unsafe paths, and non-file brief collisions before creating task storage. Install no example tasks or template hierarchy. Without `--link`, do not read or modify a repository marker. With it, validate repository presence and marker compatibility before project writes, then bind the actual Git root while preserving unrelated marker keys. Rebinding remains `project link <id> --replace`.
+Create only missing storage, including the embedded `tasks.base` beside the brief. Repeat calls with the existing prefix preserve brief bytes, tasks, and existing Base bytes. Preflight the Base destination before project writes; a directory or symlink is an error, not a file to replace. An explicit quest may add missing prefix metadata to a legacy brief, preserving its original metadata, comments, body, and line endings under a hash guard. Never change an existing prefix. Reject unsafe metadata, duplicate prefixes, unsafe paths, and non-file brief collisions before creating task storage. Install no example tasks or template hierarchy. Without `--link`, do not read or modify a repository marker. With it, validate repository presence and marker compatibility before project writes, then bind the actual Git root while preserving unrelated marker keys. Rebinding remains `project link <id> --replace`.
 
 Return `name`, `project`, `prefix`, the brief `path`, `tasks_path`, `archive_path`, the brief byte `hash`, and `created`. Include `link_path` when linking. Human output prints the brief path.
+
+## Obsidian task views
+
+`tasks.base` embeds table views adapted from the historical starter. It resolves paths relative to its own folder and includes only immediate Markdown definitions in sibling `tasks/` and `archive/`, excluding nested support notes and explicit non-task kinds. Missing kind metadata is allowed for mobile captures. Completion must be absent or boolean; status metadata has no effect.
+
+Open shows active-folder definitions with absent or false `done`. Done shows boolean `done: true` in either folder. All tasks shows both folders regardless of completion. Each table displays `file.name`, `note.id`, and `note.done`. Editing Done in Obsidian does not move files; the explicit archive sweep does. CLI done and reopen continue to move definitions and support folders normally.
+
+The CLI does not read this file for task operations or require Obsidian. Quest and healer publish only missing Bases, preserving every existing regular file byte-for-byte without parsing or upgrading it. The template ships inside the executable, with no runtime dependency on the starter. No plugin installation or configuration is performed.
 
 ## Project healing
 
 `healer [--project <id> | --all-projects] [--json]` explicitly reconciles existing projects with the current project structure. Without a selector it resolves the current project using the repository binding, then the configured default. Only explicit `--all-projects` checks all entries under `projects/`; an absent projects directory is an empty result in that mode. It never invents projects.
 
-For each valid prefix-bearing project, ensure sibling `tasks/` and `archive/` directories exist. Validate both directory destinations before creating either; never replace files, follow symlinks, or normalize directory spelling. Preserve project briefs, task definitions, support contents, completion state, repository links, and namespace reservations. Missing template headings or optional metadata do not require repair. This command does not move completed tasks; that is `archive`'s job.
+For each valid prefix-bearing project, ensure sibling `tasks/` and `archive/` directories and `tasks.base` exist. Validate all destinations before creating any; never replace files, follow symlinks, or normalize directory spelling. Preserve project briefs, task definitions, support contents, completion state, repository links, and namespace reservations. Missing template headings or optional metadata do not require repair. This command does not move completed tasks; that is `archive`'s job.
 
-Report missing or malformed briefs, missing prefixes, noncanonical project IDs, duplicate prefixes, conflicting permanent prefix claims, and unsafe paths for manual resolution rather than guessing. Inspect all project briefs and permanent prefix claims for conflicts even when repairing only the current or an explicitly selected project. Global safety checks do not authorize repairs outside the selected scope. A project with an issue is left unchanged; other selected projects can still be repaired. Existing prefix claims and ID reservations are never rebuilt or deleted. Historical uppercase layouts and lifecycle statuses are not automatically converted. There is no project schema-version field; healing currently reconciles missing directories against this contract, not numbered migrations.
+Report missing or malformed briefs, missing prefixes, noncanonical project IDs, duplicate prefixes, conflicting permanent prefix claims, and unsafe paths for manual resolution rather than guessing. Inspect all project briefs and permanent prefix claims for conflicts even when repairing only the current or an explicitly selected project. Global safety checks do not authorize repairs outside the selected scope. A project with an issue is left unchanged; other selected projects can still be repaired. Existing prefix claims and ID reservations are never rebuilt or deleted. Historical uppercase layouts and lifecycle statuses are not automatically converted. There is no project schema-version field; healing currently reconciles missing directories and the Base against this contract, not numbered migrations.
 
-JSON returns an array of `{ project, path, created, issues }`, with created directory paths and diagnostic strings. Human output distinguishes repaired, up-to-date, and needs-attention projects. Exit 0 means all selected projects are up to date after repair; exit 1 means unresolved per-project issues and still emits the report. Invalid invocation uses exit 2. Configuration or top-level storage failures follow ordinary failure behavior. Repairs are idempotent and not transactional across projects; a filesystem failure can leave earlier directory creations in place. Rerun after resolving reported issues.
+JSON returns an array of `{ project, path, created, issues }`, with created directory or Base file paths and diagnostic strings. Human output distinguishes repaired, up-to-date, and needs-attention projects. Exit 0 means all selected projects are up to date after repair; exit 1 means unresolved per-project issues and still emits the report. Invalid invocation uses exit 2. Configuration or top-level storage failures follow ordinary failure behavior. Repairs are idempotent and not transactional across projects; a filesystem failure can leave earlier directory creations in place. Rerun after resolving reported issues.
 
 ## Repository identity
 
