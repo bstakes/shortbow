@@ -116,7 +116,7 @@ Known task-ID operations, including `nock`, search active and archived project-o
 
 ## Deliberate mutations
 
-- `draw <id> --file <path> --if-match <definition-hash> [--project <id>] [--json]`
+- `draw <id> --file <path> [--if-match <definition-hash>] [--danger-mode] [--project <id>] [--json]`
 - `checkpoint <id> (--stdin | --file <path>) [--if-match <checkpoint-hash>] [--project <id>] [--json]`
 - `fletch <id> (--file <path> [--name <name>] | --stdin --name <name>) [--project <id>] [--json]`
 - `artifact list <id> [--project <id>] [--json]`
@@ -131,6 +131,8 @@ Retain `update` as an alias for `draw`, and `artifact add` as an alias for `flet
 All hashes are SHA-256 of the exact bytes read. Re-read before consequential mutations. Use adjacent temporary files and atomic replacement for existing files. Guard checks occur immediately before replacement, not only at initial lookup. Cleanup must not mask the original error. Do not follow symlinks out of owned destinations or overwrite an unrelated existing file.
 
 `draw` prepares a task by saving a brief that clarifies the intended outcome, defines what done means, and sketches an approach where needed. It accepts caller-authored Markdown, does not generate a plan, and imposes no fixed template. It consumes replacement brief text, not a whole replacement record. Preserve the stable ID, original capture, done value, unknown frontmatter, and unrelated body content. On the first draw, append a clearly owned current-brief section without changing the existing body. This must work for adopted mobile notes without manual delimiter editing. On later draws, replace only that section. The implementation must make ownership explicit and detect ambiguous or damaged boundaries rather than guessing. Never mistake marker-like captured text for a CLI-owned brief, or interpret replacement frontmatter as permission to change completion or identity.
+
+Draw and its update alias require `--if-match` by default. Explicit `--danger-mode` permits saving without a caller-supplied hash and risks overwriting a brief changed since the caller last read it. A supplied hash is always checked, including with the override. The override does not disable the internal reread and atomic replacement guard, route recovery checks, or note ownership and filesystem protections. Other commands reject this flag.
 
 Checkpoint and artifact operations resolve support beside the actual definition, whether in `tasks/` or `archive/`. Checkpoint replaces only `resume.md`, lazily creating support storage. Initial creation needs no prior hash. Replacing an existing checkpoint requires its hash through `--if-match`, so agent callers can reject stale handoffs. Definition and completion stay byte-for-byte unchanged. Completed tasks need no checkpoint, but checkpoint operations do not implicitly reopen them.
 

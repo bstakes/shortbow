@@ -47,6 +47,8 @@ shortbow draw <id> --file <brief-path> --if-match <definition-hash> --json
 
 Use the definition hash returned by `nock`. Supply brief text, not replacement frontmatter or the entire task note. Drawing saves preparation; it does not start implementation.
 
+`draw` and its `update` alias require `--if-match` unless `--danger-mode` is explicit. Use the hash by default. Only omit it when the user explicitly requests the override, for example `shortbow draw <id> --file <brief-path> --danger-mode --json`. This can overwrite a brief changed since your last read. A supplied hash is still checked with the override. Internal reread, atomic replacement, route recovery, ownership, and filesystem checks remain in force. Other commands reject `--danger-mode`; never use it to retry a stale-hash error.
+
 ## Do the work
 
 When asked to proceed, load the latest task context and follow its agreed brief. Use the repository's instructions and tools to implement and verify the work. Shortbow stores task records; it does not run tests, agents, or commits.

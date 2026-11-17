@@ -452,6 +452,24 @@ describe("stage2 identity, definition and completion", () => {
     expect(text(task.path)).toBe(before);
     failure(["update", task.id, "--file", input], 2);
   });
+  test("draw danger-mode is explicit and never ignores a supplied stale hash", () => {
+    const task = capture("Keep the original capture");
+    const input = join(root, "brief.md");
+    put(input, "First brief without a caller hash\n");
+    const first = json(["draw", task.id, "--file", input, "--danger-mode"]);
+    expect(first.id).toBe(task.id);
+    expect(first.done).toBe(false);
+    expect(first.content).toContain("Keep the original capture");
+    put(input, "Replacement brief without a caller hash\n");
+    const second = json(["update", task.id, "--file", input, "--danger-mode"]);
+    expect(second.content).toContain("Replacement brief without a caller hash");
+    expect(second.content).not.toContain("First brief without a caller hash");
+    expect(second.content).toContain("Keep the original capture");
+    failure(["draw", task.id, "--file", input, "--danger-mode", "--if-match", first.hash], 3);
+    expect(text(task.path)).toBe(second.content);
+    failure(["nock", task.id, "--danger-mode"], 2);
+    expect(text(task.path)).toBe(second.content);
+  });
   test("malformed frontmatter is not silently normalized by completion", () => {
     const task = capture();
     put(task.path, text(task.path).replace("done: false", 'done: "false"'));

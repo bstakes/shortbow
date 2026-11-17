@@ -398,11 +398,11 @@ export class Shortbow {
     guardedReplace(this.root, path, next, hash(bytes));
     return this.readTask(path, project)!;
   }
-  update(id: string, brief: string, expected: string | undefined, scope: Scope = {}) {
-    if (!expected) fail('--if-match is required', 2);
+  update(id: string, brief: string, expected: string | undefined, scope: Scope = {}, dangerMode = false) {
+    if (!expected && (!dangerMode || expected !== undefined)) fail('--if-match is required', 2);
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
-    checkHash(bytes, expected, true);
+    checkHash(bytes, expected);
     const next = updateText(parseNote(decodeText(bytes)), brief);
     guardedReplace(this.root, task.path, next, hash(bytes));
     return this.readTask(task.path, task.project)!;

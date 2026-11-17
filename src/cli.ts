@@ -23,8 +23,8 @@ Commands:
   quiver list [--all] [--all-projects]   List open tasks, or all with --all
   nock <id>                             Load a task and its context
   adopt <path> --if-match <hash>         Adopt a Markdown task
-  draw <id> --file <path> --if-match <hash>
-                                        Save a preparation brief
+  draw <id> --file <path> [--if-match <hash>] [--danger-mode]
+                                        Save a brief; hash required unless danger mode
   done <id> [--if-match <hash>]          Complete and archive a task
   reopen <id> [--if-match <hash>]        Restore a task to active storage
   archive [--project <id> | --all-projects]
@@ -52,6 +52,7 @@ Options:
   --filename <name>       Set a task filename, with optional .md extension
   --name <name>           Set an artifact filename
   --if-match <hash>       Require the current file's SHA-256 hash
+  --danger-mode           Allow draw/update without a caller hash; supplied hashes still checked
   --replace               Replace an existing repository binding
   --link                  Link the current repository when creating a project
   --work-root <path>      Set an absolute storage root
@@ -66,10 +67,10 @@ projects unless --project restricts lookup. Route requires an explicit destinati
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
 
-export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all']);
+  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode']);
   const valued = new Set(['project', 'prefix', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -116,7 +117,7 @@ async function main() {
     'project link': ['json', 'replace'],
     quest: ['json', 'project', 'prefix', 'link'],
     'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects', 'all'], nock: scoped,
-    adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match'],
+    adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
     fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
     'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
@@ -129,7 +130,7 @@ async function main() {
   for (const option of Object.keys(o)) if (!allowed[key]!.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
   const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
   if (arity !== undefined && p.length !== arity) fail(`Invalid arguments for ${key}`, 2);
-  if (['adopt', 'draw', 'route', 'artifact replace'].includes(key) && !o['if-match']) fail('--if-match is required', 2);
+  if (['adopt', 'draw', 'route', 'artifact replace'].includes(key) && !o['if-match'] && !(key === 'draw' && o['danger-mode'] && o['if-match'] === undefined)) fail('--if-match is required', 2);
   if (key === 'draw' && !o.file) fail('Draw requires --file', 2);
   if (['checkpoint', 'fletch', 'artifact replace'].includes(key) && Number(!!o.stdin) + Number(o.file !== undefined) !== 1) fail('Supply exactly one input source', 2);
   if (key === 'fletch' && o.stdin && !o.name) fail('Fletch stdin requires --name', 2);
@@ -160,7 +161,7 @@ async function main() {
       result = app.quest(p[0]!, o.project, !!o.link, prefix);
     }
     else if (key === 'adopt') result = app.adopt(p[0]!, o['if-match']);
-    else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], o);
+    else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], o, !!o['danger-mode']);
     else if (key === 'done' || key === 'reopen') result = app.complete(p[0]!, key === 'done', o['if-match'], o);
     else if (key === 'checkpoint') result = app.checkpoint(p[0]!, input(o, [], true) as Buffer, o['if-match'], o);
     else if (key === 'artifact list') result = app.artifactList(p[0]!, o);
