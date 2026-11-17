@@ -79,6 +79,19 @@ Prefixes are immutable and remain reserved after project deletion. Repeated ques
 
 JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
 
+### Repair existing projects
+
+```sh
+shortbow healer                         # check and repair all projects
+shortbow healer --project shortbow --json
+```
+
+Healer brings existing projects up to the current directory structure by creating missing `tasks/` and `archive/` folders. It preserves briefs and task contents, and repeating it is safe. It does not move completed tasks, rewrite briefs to match a template, convert historical uppercase layouts, or rebuild prefix/ID reservations.
+
+Missing or ambiguous metadata, duplicate prefixes, conflicting prefix claims, and unsafe paths are reported for manual resolution without changing that project. Other projects can still be repaired. Use `quest ... --prefix <PREFIX>` to explicitly assign a missing prefix. Healer defaults to all projects, independent of repository markers and the configured default; `--all-projects` is also accepted. Legacy unassigned storage is excluded.
+
+JSON output is an array of `{ project, path, created, issues }`. Exit 1 means issues remain, with the report still returned; exit 0 means all selected projects are up to date after repair. An empty array means no projects were found. Earlier repairs remain if a later operation fails.
+
 ## Storage
 
 Relative to `work_root`:
@@ -108,6 +121,7 @@ Each data command supports `--json`: one JSON value on stdout, diagnostics on st
 - `quiver list` uses an explicit project, the repository marker, or configured default, in that order. Project listings show `tasks/` only, not `archive/`. `--all-projects` includes every project's active tasks and legacy unassigned records.
 - `archive` sweeps completed notes from project `tasks/` into sibling `archive/` directories.
 - `quest "Project Name"` bootstraps a project from the project brief template.
+- `healer` repairs missing project directories and reports problems requiring a decision.
 - `quiver add` captures a thought without planning it.
 - `nock` loads a task's definition, project context, latest checkpoint, and artifact list for work.
 - `draw` saves a preparation brief that clarifies the intended outcome, defines what done means, and sketches an approach where needed.
@@ -197,4 +211,4 @@ Exit codes:
 | 2 | Invalid invocation or missing input |
 | 3 | Stale content, collision, conflicting binding, or ambiguous identity |
 
-Failures never emit a success JSON value on stdout. No real vault or configuration is touched by the test suite; tests use isolated temporary fixtures, including Git roots and linked worktrees.
+Failures normally emit no success JSON value on stdout. Healer is an exception: exit 1 can accompany its structured report of unresolved project issues. No real vault or configuration is touched by the test suite; tests use isolated temporary fixtures, including Git roots and linked worktrees.

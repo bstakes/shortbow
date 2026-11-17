@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { Shortbow } from '../src/shortbow.ts';
+
+let root: string, work: string, app: Shortbow;
+const put = (path: string, text: string | Buffer) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
+const brief = (project: string) => join(work, 'projects', project, 'PROJECT.md');
+const folder = (project: string, area: string) => join(work, 'projects', project, area);
+const project = (id: string, prefix: string) => put(brief(id), `---\nprefix: ${prefix}\n---\n# My own project brief\n`);
+function run(args: string[]) {
+  return Bun.spawnSync([process.execPath, 'run', resolve(import.meta.dir, '../src/cli.ts'), 'healer', ...args], {
+    cwd: root, env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config') }, stdout: 'pipe', stderr: 'pipe',
+  });
+}
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'shortbow-healer-'));
+  work = join(root, 'work');
+  app = new Shortbow(work);
+  put(join(root, 'config/shortbow/config.json'), JSON.stringify({ work_root: work }));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+test('healer repairs old project folders, preserves exact content, and is idempotent', () => {
+  project('old', 'OLD');
+  const content = Buffer.from('---\r\nprefix: OLD # keep\r\ncustom: user metadata\r\n---\r\nMy brief, not a template');
+  put(brief('old'), content);
+  const task = Buffer.from('---\ndone: true\n---\nLeave this completed task where it is');
+  put(folder('old', 'tasks/mobile.md'), task);
+  const artifact = Buffer.from([0, 255, 128]);
+  put(folder('old', 'tasks/T-OLD00001/evidence.bin'), artifact);
+  const result = app.healer();
+  expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive')], issues: [] }]);
+  expect(readFileSync(brief('old'))).toEqual(content);
+  expect(readFileSync(folder('old', 'tasks/mobile.md'))).toEqual(task);
+  expect(readFileSync(folder('old', 'tasks/T-OLD00001/evidence.bin'))).toEqual(artifact);
+  expect(readdirSync(folder('old', 'archive'))).toEqual([]);
+  expect(app.healer()[0]).toMatchObject({ created: [], issues: [] });
+});
+
+test('healer defaults to all projects and explicit selection ignores defaults and repo markers', () => {
+  project('one', 'ON'); project('two', 'TW');
+  put(join(root, '.shortbow.json'), '{"version":1,"project":"nonexistent"}');
+  const selected = app.healer({ project: 'two' });
+  expect(selected[0]!.created).toEqual([folder('two', 'tasks'), folder('two', 'archive')]);
+  expect(existsSync(folder('one', 'tasks'))).toBe(false);
+  expect(app.healer().map(report => report.project)).toEqual(['one', 'two']);
+  expect(existsSync(folder('one', 'archive'))).toBe(true);
+});
+
+test('healer reports missing and ambiguous briefs without inventing metadata, but repairs healthy projects', () => {
+  project('good', 'OK');
+  mkdirSync(join(work, 'projects/missing'));
+  put(brief('prefixless'), '# Needs an explicit prefix\n');
+  put(brief('invalid'), '---\nkind: task\nprefix: BAD\n---\n');
+  put(brief('mismatch'), '---\nproject: different\nprefix: MM\n---\n');
+  put(brief('malformed'), '---\nprefix: [\n---\n');
+  put(brief('bom'), '\ufeff---\nprefix: BOM\n---\nLeave untouched');
+  const reports = app.healer();
+  expect(reports.find(report => report.project === 'good')!.issues).toEqual([]);
+  for (const id of ['missing', 'prefixless', 'invalid', 'mismatch', 'malformed', 'bom']) {
+    const report = reports.find(report => report.project === id)!;
+    expect(report.issues.length).toBeGreaterThan(0);
+    expect(report.created).toEqual([]);
+    expect(existsSync(folder(id, 'archive'))).toBe(false);
+  }
+  expect(existsSync(brief('missing'))).toBe(false);
+  expect(existsSync(folder('good', 'archive'))).toBe(true);
+});
+
+test('healer reports duplicate prefixes even when selecting only one owner', () => {
+  project('one', 'SAME'); project('two', 'SAME');
+  const reports = app.healer({ project: 'one' });
+  expect(reports).toHaveLength(1);
+  expect(reports[0]!.issues.join(' ')).toContain('Duplicate prefix SAME');
+  expect(existsSync(folder('one', 'archive'))).toBe(false);
+});
+
+test('unsafe task storage does not hide a readable duplicate project prefix', () => {
+  project('one', 'SAME'); project('two', 'SAME');
+  const outside = join(root, 'outside'); mkdirSync(outside);
+  symlinkSync(outside, folder('two', 'tasks'));
+  expect(app.healer({ project: 'one' })[0]!.issues.join(' ')).toContain('Duplicate prefix SAME');
+  expect(existsSync(folder('one', 'archive'))).toBe(false);
+});
+
+test('healer help needs no configuration and empty storage remains absent', () => {
+  expect(run([]).stdout.toString()).toContain('No projects to heal.');
+  expect(existsSync(work)).toBe(false);
+  rmSync(join(root, 'config'), { recursive: true });
+  const help = run(['--help']);
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout.toString()).toContain('healer');
+  expect(existsSync(join(root, 'config'))).toBe(false);
+});
+
+test('healer never follows a linked project brief', () => {
+  const outside = join(root, 'outside.md');
+  put(outside, '---\nprefix: OUT\n---\nPrivate');
+  mkdirSync(join(work, 'projects/linked'), { recursive: true });
+  symlinkSync(outside, brief('linked'));
+  expect(app.healer()[0]!.issues.join(' ')).toContain('Symlink');
+  expect(existsSync(folder('linked', 'tasks'))).toBe(false);
+  expect(readFileSync(outside, 'utf8')).toBe('---\nprefix: OUT\n---\nPrivate');
+});
+
+test('healer respects permanent ownership and does not rebuild identity reservations', () => {
+  project('one', 'ON');
+  put(join(work, '.shortbow/prefixes/ON'), 'deleted-project');
+  put(join(work, '.shortbow/task-ids/T-ON00099'), '');
+  expect(app.healer()[0]!.issues.join(' ')).toContain('claimed by another project');
+  expect(readFileSync(join(work, '.shortbow/prefixes/ON'), 'utf8')).toBe('deleted-project');
+  expect(existsSync(join(work, '.shortbow/task-ids/T-ON00099'))).toBe(true);
+  expect(existsSync(folder('one', 'archive'))).toBe(false);
+});
+
+test('healer refuses files and symlinks at directory destinations before creating either folder', () => {
+  for (const id of ['file', 'link']) project(id, id.toUpperCase());
+  put(folder('file', 'archive'), 'Not a directory');
+  const outside = join(root, 'outside'); mkdirSync(outside);
+  symlinkSync(outside, folder('link', 'archive'));
+  for (const report of app.healer()) {
+    expect(report.issues.length).toBeGreaterThan(0);
+    expect(report.created).toEqual([]);
+    expect(existsSync(folder(report.project, 'tasks'))).toBe(false);
+  }
+  expect(readFileSync(folder('file', 'archive'), 'utf8')).toBe('Not a directory');
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test('healer reports noncanonical names and unsafe entries instead of silently skipping them', () => {
+  project('Uppercase', 'UP');
+  put(join(work, 'projects/afile'), 'Not a project');
+  const outside = join(root, 'outside'); mkdirSync(outside);
+  symlinkSync(outside, join(work, 'projects/linked'));
+  const reports = app.healer();
+  expect(reports.map(report => report.project)).toEqual(['Uppercase', 'afile', 'linked']);
+  expect(reports.every(report => report.issues.length > 0 && !report.created.length)).toBe(true);
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test('healer does not invent projects or storage when none exist', () => {
+  expect(app.healer()).toEqual([]);
+  expect(existsSync(work)).toBe(false);
+  expect(app.healer({ project: 'missing' })[0]!.issues.join(' ')).toContain('Unknown project');
+  expect(existsSync(work)).toBe(false);
+});
+
+test('healer CLI supports JSON, all-project and explicit scope, and nonzero status with reports', () => {
+  project('one', 'ON');
+  let result = run(['--all-projects', '--json']);
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(JSON.parse(result.stdout.toString())[0].created).toHaveLength(2);
+  expect(run(['--project', 'one']).stdout.toString()).toContain('one: up to date');
+  put(brief('prefixless'), '# User content');
+  result = run(['--json']);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout.toString()).find((report: { project: string }) => report.project === 'prefixless').issues.length).toBeGreaterThan(0);
+  const human = run([]);
+  expect(human.exitCode).toBe(1);
+  expect(human.stdout.toString()).toContain('prefixless: needs attention');
+  expect(human.stderr.toString()).toContain('requires a prefix');
+});
+
+test('healer rejects invalid options and scopes without writes', () => {
+  project('one', 'ON');
+  for (const args of [['--all-projects', '--project', 'one'], ['--project', '../escape'], ['--unassigned'], ['--prefix', 'ON'], ['one']]) {
+    const result = run(args);
+    expect(result.exitCode, args.join(' ')).toBe(2);
+    expect(result.stdout.toString()).toBe('');
+  }
+  expect(existsSync(folder('one', 'tasks'))).toBe(false);
+});

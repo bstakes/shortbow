@@ -180,6 +180,50 @@ export class Shortbow {
     const binding = publishLink?.();
     return { name: title, project, prefix, path, tasks_path: folder, archive_path: archive, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
+  healer(scope: Scope = {}, allProjects = false) {
+    if (scope.general || scope.unassigned) fail('Healer operates on projects, not legacy unassigned storage', 2);
+    if (allProjects && scope.project !== undefined) fail('--all-projects conflicts with --project', 2);
+    if (scope.project !== undefined && !validProject(scope.project)) fail('Invalid project ID', 2);
+    const projectsPath = this.ownedDirectory(join(this.root, 'projects'));
+    const names = supportContainer(this.root, projectsPath) ? readdirSync(projectsPath).sort() : [];
+    // Inspect all briefs before repairs so duplicate prefixes cannot be hidden by scope.
+    const reports = names.map(project => {
+      const report = { project, path: join(projectsPath, project), created: [] as string[], issues: [] as string[] };
+      let prefix: string | undefined;
+      try {
+        if (!validProject(project)) fail('Noncanonical project ID; choose a lowercase ID manually');
+        supportContainer(this.root, this.ownedDirectory(report.path)) || fail('Missing project directory');
+        const brief = this.ownedDirectory(join(report.path, 'PROJECT.md'));
+        if (!entryExists(brief)) fail(`Missing project brief: ${brief}; restore it or use quest --prefix <PREFIX>`);
+        if (!lstatSync(brief).isFile()) fail(`Project brief collision: ${brief}`, 3);
+        const storedPrefix = readProjectPrefix(decodeText(readOwned(this.root, brief)), project);
+        if (storedPrefix === null) fail(`Project ${project} requires a prefix; run quest ${project} --project ${project} --prefix <PREFIX>`);
+        prefix = storedPrefix;
+        const claim = safePath(this.root, join(this.root, '.shortbow', 'prefixes', prefix));
+        if (entryExists(claim) && decodeText(readOwned(this.root, claim)) !== project) fail(`Project prefix ${prefix} is claimed by another project`);
+      } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
+      return { report, prefix };
+    });
+    const owners = new Map<string, string[]>();
+    for (const { report, prefix } of reports) if (prefix) owners.set(prefix, [...(owners.get(prefix) ?? []), report.project]);
+    for (const { report, prefix } of reports) {
+      if (prefix && owners.get(prefix)!.length > 1) report.issues.push(`Duplicate prefix ${prefix}: ${owners.get(prefix)!.join(', ')}`);
+    }
+    const selected = scope.project === undefined ? reports : reports.filter(({ report }) => report.project === scope.project);
+    if (scope.project !== undefined && selected.length === 0) {
+      return [{ project: scope.project, path: join(projectsPath, scope.project), created: [] as string[], issues: [`Unknown project ${scope.project}; create it with quest --prefix <PREFIX>`] }];
+    }
+    for (const { report } of selected) {
+      if (report.issues.length) continue;
+      try {
+        const folders = [this.folder(report.project), this.folder(report.project, true)];
+        // Preflight both destinations before creating either one. Never replace a collision.
+        const missing = folders.filter(path => !supportContainer(this.root, path));
+        for (const path of missing) { ensure(this.root, path); report.created.push(path); }
+      } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
+    }
+    return selected.map(({ report }) => report);
+  }
   capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
     if (scope.general || scope.unassigned) fail('Cannot capture into legacy unassigned storage; use --project', 2);

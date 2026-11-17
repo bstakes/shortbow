@@ -44,6 +44,16 @@ Create only missing storage. Repeat calls with the existing prefix preserve brie
 
 Return `name`, `project`, `prefix`, the brief `path`, `tasks_path`, `archive_path`, the brief byte `hash`, and `created`. Include `link_path` when linking. Human output prints the brief path.
 
+## Project healing
+
+`healer [--project <id> | --all-projects] [--json]` explicitly reconciles existing projects with the current project structure. Without a selector it checks all entries under `projects/`, independent of repository markers and the configured default. It does not include legacy `unassigned/` storage or invent projects. An absent projects directory is an empty result.
+
+For each valid prefix-bearing project, ensure sibling `tasks/` and `archive/` directories exist. Validate both directory destinations before creating either; never replace files, follow symlinks, or normalize directory spelling. Preserve project briefs, task definitions, support contents, completion state, repository links, and namespace reservations. Missing template headings or optional metadata do not require repair. This command does not move completed tasks; that is `archive`'s job.
+
+Report missing or malformed briefs, missing prefixes, noncanonical project IDs, duplicate prefixes, conflicting permanent prefix claims, and unsafe paths for manual resolution rather than guessing. Inspect all project briefs for duplicate prefixes even with explicit selection. A project with an issue is left unchanged; other selected projects can still be repaired. Existing prefix claims and ID reservations are never rebuilt or deleted. Historical uppercase layouts and lifecycle statuses are not automatically converted. There is no project schema-version field; healing currently reconciles missing directories against this contract, not numbered migrations.
+
+JSON returns an array of `{ project, path, created, issues }`, with created directory paths and diagnostic strings. Human output distinguishes repaired, up-to-date, and needs-attention projects. Exit 0 means all selected projects are up to date after repair; exit 1 means unresolved per-project issues and still emits the report. Invalid invocation uses exit 2. Configuration or top-level storage failures follow ordinary failure behavior. Repairs are idempotent and not transactional across projects; a filesystem failure can leave earlier directory creations in place. Rerun after resolving reported issues.
+
 ## Repository identity
 
 At the actual Git checkout or linked-worktree root, `.shortbow.json` contains `{ "version": 1, "project": "foobar" }`. The project ID matches `^[a-z0-9][a-z0-9_-]*$`. It is not a path. Use read-only Git root discovery, including from nested directories; do not search arbitrary parents for markers. Several repos can share a project ID.
@@ -65,7 +75,7 @@ Exit codes:
 - 2: invalid invocation or missing input.
 - 3: stale content, existing destination, conflicting binding, or ambiguous identity.
 
-JSON errors may go to stderr, but stdout must contain no success value on failure. Capture success exposes `id`, `path`, its resolved `project` ID, `hash`, and nullable `warning`. Legacy task reads may still report `project: null` for unassigned records. `quiver list` returns an array; `nock` returns a task with loaded context. Write results expose their actual saved `path` and `hash`.
+JSON errors may go to stderr, but stdout must contain no success value on failure. Healer's exit-1 per-project report is an explicit exception, not a claim that all repairs succeeded. Capture success exposes `id`, `path`, its resolved `project` ID, `hash`, and nullable `warning`. Legacy task reads may still report `project: null` for unassigned records. `quiver list` returns an array; `nock` returns a task with loaded context. Write results expose their actual saved `path` and `hash`.
 
 ## Capture and discovery
 

@@ -16,6 +16,8 @@ Commands:
   project link <project> [--replace]     Link the current repository
   quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
                                         Create a project, prompting for its prefix
+  healer [--project <id> | --all-projects]
+                                        Repair project folders, reporting unresolved issues
   quiver add [--filename <name>] [<text> | --stdin | --file <path>]
                                         Capture a task
   quiver list [--all-projects]           List tasks
@@ -121,11 +123,12 @@ async function main() {
     'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
     done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: ['json', 'project', 'if-match'],
     archive: ['json', 'project', 'all-projects'],
+    healer: ['json', 'project', 'all-projects'],
   };
   if (!allowed[key]) fail('Unknown command', 2);
   if (o.help) { console.log(usage); return; }
   for (const option of Object.keys(o)) if (!allowed[key]!.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
-  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
   if (arity !== undefined && p.length !== arity) fail(`Invalid arguments for ${key}`, 2);
   if (['adopt', 'draw', 'route', 'artifact replace'].includes(key) && !o['if-match']) fail('--if-match is required', 2);
   if (key === 'draw' && !o.file) fail('Draw requires --file', 2);
@@ -146,6 +149,11 @@ async function main() {
     if (key === 'quiver add') result = app.capture(text!, o);
     else if (key === 'quiver list') result = app.list(o, !!o['all-projects']);
     else if (key === 'archive') result = app.archive(o, !!o['all-projects']);
+    else if (key === 'healer') {
+      const reports = app.healer(o, !!o['all-projects']);
+      if (reports.some(report => report.issues.length)) process.exitCode = 1;
+      result = reports;
+    }
     else if (key === 'nock') result = app.load(p[0]!, o);
     else if (key === 'project link') result = app.link(p[0]!, !!o.replace);
     else if (key === 'quest') {
@@ -177,6 +185,14 @@ async function main() {
     const task = result as ReturnType<Shortbow['capture']>;
     console.log(`${task.id} ${task.path}`);
     if (task.warning) console.error(task.warning);
+  }
+  else if (key === 'healer') {
+    const reports = result as ReturnType<Shortbow['healer']>;
+    if (!reports.length) console.log('No projects to heal.');
+    for (const report of reports) {
+      console.log(`${report.project}: ${report.created.length ? `created ${report.created.join(', ')}` : report.issues.length ? 'needs attention' : 'up to date'}`);
+      for (const issue of report.issues) console.error(`${report.project}: ${issue}`);
+    }
   }
   else if (key === 'archive' && Array.isArray(result) && result.length === 0) console.log('No completed tasks to archive.');
   else if (Array.isArray(result)) for (const row of result) console.log(`${row.name ?? row.id ?? 'pending'} ${row.path}`);
