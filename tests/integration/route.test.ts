@@ -10,22 +10,22 @@ import { Failure, hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-unit-')); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('foo', undefined, false, 'FO'); app.quest('other', undefined, false, 'OT'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-function legacyTask(text: string) {
-  const path = join(app.prepare(null), 'legacy.md');
+function importedTask(text: string) {
+  const path = join(app.prepare('inbox'), 'legacy.md');
   writeFileSync(path, captured(text, 'T-legacy'));
   return app.find('T-legacy');
 }
 const bytes = (path: string) => readFileSync(path);
-function fixture(legacy = true) {
-  const task = legacy ? legacyTask('Request\nwith exact wording') : app.capture('Request\nwith exact wording', { project: 'inbox' });
+function fixture(imported = true) {
+  const task = imported ? importedTask('Request\nwith exact wording') : app.capture('Request\nwith exact wording', { project: 'inbox' });
   app.checkpoint(task.id!, Buffer.from('Continue here\n'), undefined);
   app.artifactWrite(task.id!, 'binary.dat', Buffer.from([0, 255, 7, 128]), false, undefined);
   return task;
 }
-for (const legacy of [false, true]) for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as RouteBoundary[]) {
-  test(`${legacy ? 'legacy' : 'prefix-bearing'} route resumes after an interruption at ${boundary} using a new instance`, () => {
-    const task = fixture(legacy), original = bytes(task.path);
-    expect(task.id).toBe(legacy ? 'T-legacy' : 'T-IN00001');
+for (const imported of [false, true]) for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as RouteBoundary[]) {
+  test(`${imported ? 'imported ID' : 'prefix-bearing'} route resumes after an interruption at ${boundary} using a new instance`, () => {
+    const task = fixture(imported), original = bytes(task.path);
+    expect(task.id).toBe(imported ? 'T-legacy' : 'T-IN00001');
     const interrupt = (at: RouteBoundary) => { if (at === boundary) throw new Error('simulated interruption'); };
     expect(() => app.route(task.id!, { project: 'foo' }, task.hash, interrupt)).toThrow('simulated interruption');
     expect(existsSync(journalPath(app.root, task.id!))).toBe(true);

@@ -8,8 +8,8 @@ import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from 
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
-export interface Scope { general?: boolean; unassigned?: boolean; project?: string }
-export interface Task { id: string | null; done: boolean; project: string | null; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
+export interface Scope { project?: string }
+export interface Task { id: string | null; done: boolean; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
 export const validProject = (p: string) => /^[a-z0-9][a-z0-9_-]*$/.test(p);
 export function configPath() { return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'shortbow/config.json'); }
 function loadConfig(bytes?: Buffer): Record<string, unknown> {
@@ -72,7 +72,7 @@ function entryExists(path: string) {
 }
 function markerSnapshot(root: string) {
   const path = safePath(root, join(root, '.shortbow.json'));
-  if (!existsSync(path)) return null;
+  if (!entryExists(path)) return null;
   const bytes = readOwned(root, path);
   const value = JSON.parse(bytes.toString());
   if (!value || value.version !== 1 || typeof value.project !== 'string' || !validProject(value.project)) fail('Invalid repository marker');
@@ -88,19 +88,35 @@ export class Shortbow {
       if (resolve(config.work_root) === resolve(this.root)) project = config.default_project ?? undefined;
     }
     if (project === undefined) fail('No default project configured. Create a project with quest --prefix, then run shortbow config set --default-project <id>');
-    this.projectPrefix(project);
+    return project;
+  }
+  private checkScope(scope: Scope, allProjects = false) {
+    if (allProjects && scope.project !== undefined) fail('--all-projects conflicts with --project', 2);
+    if (scope.project !== undefined && !validProject(scope.project)) fail('Invalid project ID', 2);
+  }
+  private resolveProject(scope: Scope, repoDefault = true): string {
+    this.checkScope(scope);
+    if (scope.project !== undefined) return scope.project;
+    if (!repoDefault) fail('An explicit --project is required', 2);
+    const root = gitRoot();
+    const project = (root ? marker(root)?.project as string | undefined : undefined) ?? this.configuredDefault();
+    if (!validProject(project)) fail('Invalid project ID', 2);
+    return project;
+  }
+  private requireProject(project: string) {
+    if (!validProject(project)) fail('Invalid project ID', 2);
+    this.preflightBrief(project);
+    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    if (!entryExists(path)) fail(`Unknown project ${project}; create it with quest --prefix <PREFIX>`);
+    readOwned(this.root, path);
     return project;
   }
   destination(scope: Scope, repoDefault = true): string {
-    if (scope.general || scope.unassigned) fail('Unassigned is legacy storage, not a destination; use --project', 2);
-    if (scope.project !== undefined) { if (!validProject(scope.project)) fail('Invalid project ID', 2); return scope.project; }
-    if (!repoDefault) fail('An explicit --project is required', 2);
-    const root = gitRoot();
-    return (root ? marker(root)?.project as string | undefined : undefined) ?? this.configuredDefault();
+    return this.requireProject(this.resolveProject(scope, repoDefault));
   }
-  private readScope(scope: Scope): string | null {
-    if ((scope.general || scope.unassigned) && scope.project !== undefined) fail('Conflicting destination', 2);
-    return scope.general || scope.unassigned ? null : this.destination(scope);
+  private selectedProjects(scope: Scope, allProjects: boolean) {
+    this.checkScope(scope, allProjects);
+    return allProjects ? this.projects().sort() : [this.destination(scope)];
   }
   // An existing physical alias is not the requested logical directory. Check
   // exact entries only when the requested path resolves, allowing distinct
@@ -116,9 +132,11 @@ export class Shortbow {
     }
     return path;
   }
-  folder(project: string | null, archived = false) { return this.ownedDirectory(project === null ? join(this.root, 'unassigned') : join(this.root, 'projects', project, archived ? 'archive' : 'tasks')); }
-  private preflightBrief(project: string | null) {
-    if (project === null) return;
+  folder(project: string, archived = false) {
+    if (typeof project !== 'string' || !validProject(project)) fail('Invalid project ID', 2);
+    return this.ownedDirectory(join(this.root, 'projects', project, archived ? 'archive' : 'tasks'));
+  }
+  private preflightBrief(project: string) {
     this.folder(project);
     const path = safePath(this.root, join(this.root, 'projects', project, 'PROJECT.md'));
     try {
@@ -134,9 +152,9 @@ export class Shortbow {
     if (prefix === null) fail(`Project ${project} requires a prefix; run quest ${project} --project ${project} --prefix <PREFIX>`);
     return prefix;
   }
-  prepare(project: string | null) {
+  prepare(project: string) {
     this.preflightBrief(project);
-    if (project !== null) this.projectPrefix(project);
+    this.projectPrefix(project);
     const folder = this.folder(project); ensure(this.root, folder);
     return folder;
   }
@@ -181,10 +199,13 @@ export class Shortbow {
     return { name: title, project, prefix, path, tasks_path: folder, archive_path: archive, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
   healer(scope: Scope = {}, allProjects = false) {
-    if (scope.general || scope.unassigned) fail('Healer operates on projects, not legacy unassigned storage', 2);
-    if (allProjects && scope.project !== undefined) fail('--all-projects conflicts with --project', 2);
-    if (scope.project !== undefined && !validProject(scope.project)) fail('Invalid project ID', 2);
+    this.checkScope(scope, allProjects);
+    // Resolve routing normally, but let the report diagnose missing/unsafe briefs.
+    const selectedProject = allProjects ? undefined : this.resolveProject(scope);
     const projectsPath = this.ownedDirectory(join(this.root, 'projects'));
+    if (selectedProject !== undefined && !entryExists(join(projectsPath, selectedProject))) {
+      fail(`Unknown project ${selectedProject}; create it with quest --prefix <PREFIX>`);
+    }
     const names = supportContainer(this.root, projectsPath) ? readdirSync(projectsPath).sort() : [];
     // Inspect all briefs before repairs so duplicate prefixes cannot be hidden by scope.
     const reports = names.map(project => {
@@ -209,10 +230,7 @@ export class Shortbow {
     for (const { report, prefix } of reports) {
       if (prefix && owners.get(prefix)!.length > 1) report.issues.push(`Duplicate prefix ${prefix}: ${owners.get(prefix)!.join(', ')}`);
     }
-    const selected = scope.project === undefined ? reports : reports.filter(({ report }) => report.project === scope.project);
-    if (scope.project !== undefined && selected.length === 0) {
-      return [{ project: scope.project, path: join(projectsPath, scope.project), created: [] as string[], issues: [`Unknown project ${scope.project}; create it with quest --prefix <PREFIX>`] }];
-    }
+    const selected = selectedProject === undefined ? reports : reports.filter(({ report }) => report.project === selectedProject);
     for (const { report } of selected) {
       if (report.issues.length) continue;
       try {
@@ -226,7 +244,6 @@ export class Shortbow {
   }
   capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
-    if (scope.general || scope.unassigned) fail('Cannot capture into legacy unassigned storage; use --project', 2);
     let filename = scope.filename;
     if (filename !== undefined) {
       if (!filename.trim() || filename.startsWith('.') || /[/\\\x00-\x1f\x7f]/.test(filename) || (extname(filename) !== '' && extname(filename) !== '.md')) {
@@ -234,23 +251,20 @@ export class Shortbow {
       }
       if (!filename.endsWith('.md')) filename += '.md';
     }
-    let project: string, warning: string | null = null;
-    try { project = this.destination(scope); }
-    catch (e) { project = this.configuredDefault(); warning = `Saved in default project ${project}: ${(e as Error).message}`; }
+    const project = this.destination(scope);
     const folder = this.prepare(project);
     if (filename !== undefined && entryExists(join(folder, filename))) fail(`Destination already exists: ${join(folder, filename)}`, 3);
     const id = this.allocateTaskId(project);
     const path = join(folder, filename ?? `${id}.md`);
     create(this.root, path, captured(text, id));
-    return { ...this.readTask(path, project)!, warning };
+    return this.readTask(path, project)!;
   }
-  private allocateTaskId(project: string | null) {
-    if (project === null) fail('Move this unassigned note into a project before adoption; a project prefix is required');
+  private allocateTaskId(project: string) {
     const prefix = this.projectPrefix(project);
     claimProjectPrefix(this.root, prefix, project);
-    const projects = [null, ...this.projects()];
+    const projects = this.projects();
     const ids = projects.flatMap(project => {
-      const folders = project === null ? [this.folder(project)] : [this.folder(project), this.folder(project, true)];
+      const folders = [this.folder(project), this.folder(project, true)];
       // Archived definitions and orphan support still own their namespace.
       const names = folders.flatMap(folder => existsSync(folder) ? readdirSync(folder).map(name => name.replace(/\.md$/, '')) : []);
       return [...names, ...this.identityTasks(project).flatMap(task => task.id === null ? [] : [task.id])];
@@ -260,7 +274,7 @@ export class Shortbow {
     for (const project of projects) this.identityTasks(project, undefined, id);
     return id;
   }
-  readTask(path: string, project: string | null): Task | null {
+  readTask(path: string, project: string): Task | null {
     this.ownedDirectory(dirname(path));
     const bytes = readOwned(this.root, path), content = decodeText(bytes);
     const info = identity(parseNote(content), true);
@@ -282,9 +296,9 @@ export class Shortbow {
         }
       } catch (error) { checkpoint_path = null; artifacts.length = 0; console.error(`${support}: Unavailable support: ${(error as Error).message}`); }
     }
-    return { ...info, project, path, hash: hash(bytes), content, project_path: project === null ? null : join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
+    return { ...info, project, path, hash: hash(bytes), content, project_path: join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
   }
-  listProject(project: string | null, excludedPath?: string, targetId?: string, archived = false) {
+  listProject(project: string, excludedPath?: string, targetId?: string, archived = false) {
     const folder = this.folder(project, archived);
     if (!existsSync(folder)) return [];
     const results: Task[] = [];
@@ -307,12 +321,11 @@ export class Shortbow {
     }
     return results;
   }
-  private identityTasks(project: string | null, excludedPath?: string, targetId?: string) {
-    return [false, ...(project === null ? [] : [true])].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
+  private identityTasks(project: string, excludedPath?: string, targetId?: string) {
+    return [false, true].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
   }
   list(scope: Scope, allProjects = false, all = false) {
-    if (allProjects && (scope.general || scope.unassigned || scope.project !== undefined)) fail('--all-projects conflicts with --unassigned, --general and --project', 2);
-    const projects = allProjects ? [null, ...this.projects().sort()] : [this.readScope(scope)];
+    const projects = this.selectedProjects(scope, allProjects);
     return projects.flatMap(project => all ? this.identityTasks(project) : this.listProject(project).filter(task => !task.done));
   }
   projects() {
@@ -330,7 +343,8 @@ export class Shortbow {
   }
   find(id: string, scope: Scope = {}): Task {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-    const projects = scope.general || scope.unassigned || scope.project !== undefined ? [this.readScope(scope)] : [null, ...this.projects()];
+    this.checkScope(scope);
+    const projects = scope.project !== undefined ? [this.destination(scope)] : this.projects();
     const tasks = projects.flatMap(project => this.identityTasks(project, undefined, id)).filter(task => task.id === id);
     if (tasks.length > 1) fail(`Duplicate task ID: ${tasks.map(t => t.path).join(', ')}`, 3);
     if (!tasks.length) fail('Task not found');
@@ -355,13 +369,9 @@ export class Shortbow {
     if (!expected) fail('--if-match is required', 2);
     path = resolve(path);
     safePath(this.root, path);
-    let project: string | null;
-    if (dirname(path) === this.folder(null)) project = null;
-    else {
-      const candidates = this.projects().filter(p => [this.folder(p), this.folder(p, true)].includes(dirname(path)));
-      if (candidates.length !== 1) fail('Adoption requires an immediate destination definition');
-      project = candidates[0]!;
-    }
+    const candidates = this.projects().filter(p => [this.folder(p), this.folder(p, true)].includes(dirname(path)));
+    if (candidates.length !== 1) fail('Adoption requires an immediate project definition');
+    const project = this.requireProject(candidates[0]!);
     if (!basename(path).endsWith('.md')) fail('Adoption requires Markdown');
     const bytes = readOwned(this.root, path); checkHash(bytes, expected, true);
     const note = parseNote(decodeText(bytes));
@@ -372,7 +382,7 @@ export class Shortbow {
     }
     const next = adoptText(note, () => this.allocateTaskId(project));
     const id = identity(parseNote(next))!.id;
-    const duplicates = [null, ...this.projects()].flatMap(p => this.identityTasks(p, path, id!)).filter(t => t.id === id);
+    const duplicates = this.projects().flatMap(p => this.identityTasks(p, path, id!)).filter(t => t.id === id);
     if (duplicates.length) fail('Duplicate task ID', 3);
     guardedReplace(this.root, path, next, hash(bytes));
     return this.readTask(path, project)!;
@@ -404,7 +414,7 @@ export class Shortbow {
     }
   }
   private relocateCompletion(task: Task, done: boolean, next: string, hook?: RouteHook) {
-    const to = task.project === null ? task.path : join(this.folder(task.project, done), basename(task.path));
+    const to = join(this.folder(task.project, done), basename(task.path));
     if (task.path === to) {
       guardedReplace(this.root, task.path, next, task.hash);
       return this.readTask(task.path, task.project)!;
@@ -426,16 +436,14 @@ export class Shortbow {
     return this.relocateCompletion({ ...task, hash: hash(bytes) }, done, next, hook);
   }
   archive(scope: Scope = {}, allProjects = false, hook?: RouteHook) {
-    if (scope.general || scope.unassigned) fail('Archive requires a project, not legacy unassigned storage', 2);
-    if (allProjects && scope.project !== undefined) fail('--all-projects conflicts with --project', 2);
-    const projects = allProjects ? this.projects().sort() : [this.destination(scope)];
+    const projects = this.selectedProjects(scope, allProjects);
     const results: Task[] = [];
     // A definition may already be archived while its interruption journal remains.
     const journals = safePath(this.root, join(this.root, '.shortbow/routes'));
     if (existsSync(journals)) for (const name of readdirSync(journals).sort()) {
       if (!/^T-[A-Za-z0-9_-]+\.json$/.test(name)) continue;
       const id = name.slice(0, -5), journal = pendingRoute(this.root, id);
-      if (journal?.operation !== 'archive' || journal.project === null || !projects.includes(journal.project)) continue;
+      if (journal?.operation !== 'archive' || !projects.includes(journal.project)) continue;
       this.pendingMove(id);
       const task = this.find(id);
       const path = resumeRoute(this.root, id, task.project, undefined, hook, 'archive')!;
@@ -491,7 +499,7 @@ export class Shortbow {
   }
   route(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-    if (scope.project === undefined && !scope.general && !scope.unassigned) fail('Route requires an explicit --project destination', 2);
+    if (scope.project === undefined) fail('Route requires an explicit --project destination', 2);
     if (!expected) fail('--if-match is required', 2);
     const project = this.destination(scope, false);
     this.preflightBrief(project);
@@ -504,7 +512,7 @@ export class Shortbow {
     const task = this.find(id);
     const resumed = resumeRoute(this.root, id, project, expected, hook);
     if (resumed) return this.readTask(resumed, project)!;
-    const archived = task.project !== null && dirname(task.path) === this.folder(task.project, true);
+    const archived = dirname(task.path) === this.folder(task.project, true);
     const to = join(this.folder(project, archived), basename(task.path));
     this.ownedDirectory(join(dirname(task.path), id));
     // Collision checks happen before directory preparation or journal publication.

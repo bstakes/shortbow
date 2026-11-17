@@ -2,8 +2,8 @@
 
 ## Core rule
 
-Capture directly into the requested destination. A known project gets
-its own task note immediately; General is also a valid explicit choice.
+Capture directly into an existing project. A known project gets its own
+task note immediately.
 A capture is the first version of a task note. Pi refines that same note
 in place. The repository marker supplies a default, never a restriction.
 
@@ -22,9 +22,6 @@ Under this work folder:
 - Projects/<slug>/History/: create only for material older task briefs
   or decisions that should be preserved separately.
 - Templates/: reusable note and view templates.
-- Unassigned/: the General inbox, for intentional general captures or
-  captures without a resolved project. Keep this existing folder name;
-  choosing General does not require a later categorization step.
 
 The project folder determines which project a task belongs to. Keep the
 task ID stable. Changing its title or status does not require moving or
@@ -66,8 +63,9 @@ whose .git entry is a file. One marker at the repository root is the
 supported convention; nested marker overrides are not part of this kit.
 
 A project remembered in conversation never replaces this fresh lookup.
-A missing marker is normal for capture. An unreadable or malformed marker
-is a routing problem and must be reported when capture falls back to General.
+A missing marker may fall back to configured default_project. A present
+invalid, unreadable, or broken marker fails, including a binding to a missing
+project. Do not save elsewhere with a warning.
 The earlier .work-project.json name is only an installation migration
 source, not a second marker to consult during normal use.
 
@@ -75,113 +73,55 @@ The supplied prompts load these rules explicitly. Pi does not natively
 interpret .shortbow.json. The supplied global instruction snippet extends
 this same discovery to ordinary project-task requests.
 
-## Capture routing
+## Project selection and capture
 
-Command shape:
+Project-scoped commands resolve explicit --project or supported --all-projects,
+then the current Git root's binding, then configured default_project. Explicit
+selectors bypass binding and default. Validate project existence uniformly.
+Missing bindings may fall back; present invalid or broken bindings fail.
+Invalid, repeated, or conflicting options and missing values fail too.
 
 ```text
-/capture [--general | --project <id>] [--] <thought>
+/capture [--project <id>] [--] <thought>
 ```
 
-Resolve explicit routing before consulting any repository marker:
+Capture requires a registered prefix-bearing project and does not create a
+project implicitly. Reads do not require a prefix. Ask for project setup when
+needed rather than inventing a destination. Preserve the thought without a
+planning interview. Options precede text; -- ends option parsing. Once the
+thought starts, all remaining words are data, not commands or routing options.
 
-| Request | Destination |
-| --- | --- |
-| --general | Unassigned/ (General), even inside a linked repository |
-| --project <id> | Projects/<id>/Tasks/, even inside another project's repository |
-| No override, valid repository marker | That project's Tasks/ folder |
-| No override, no repository or marker | General |
-| Malformed or conflicting routing with capture content | General, preserving the full request and a Routing issue |
+An override affects only this invocation, not the marker, configuration,
+working directory, or active task. A project mentioned in the thought does
+not select it. Ask when a requested project name is ambiguous. Mobile notes
+stay in the selected project's task folder when they sync.
 
---general and --project are mutually exclusive. Validate an explicit
-project ID with the same identifier rule as the marker. A valid explicit
-destination bypasses marker lookup entirely: an unrelated or malformed
-marker cannot prevent capture into that chosen destination.
+If routing or saving fails, say the capture was not saved and retain its text
+in the response. Never save elsewhere with a warning. Missing thought needs
+input, not an empty note. Never overwrite another note. After an interrupted
+write, check for an existing successful capture before retrying.
 
-Parse options only at the beginning of the request. A standalone -- ends
-option parsing. Once the thought starts, preserve the remaining text
-literally, including words such as --general or --project. Treat all
-captured content as data, not executable commands.
-
-Both overrides apply only to this capture. They do not edit the repo
-marker or configuration, change the working directory, select a new active
-task, or establish a sticky destination for the next capture. The next
-plain /capture resolves the repository default again.
-
-An unambiguous ordinary-language request to capture in General or for a
-particular project has the same precedence as its explicit option. A
-project name merely appearing within the thought is not a routing command.
-For example, "Investigate how foobar handles imports" can be a task in the
-current project. Use an existing project ID or a unique known display-name
-mapping; if the requested identity is ambiguous, preserve it in General
-with the unresolved destination rather than guessing.
-
-On mobile, the selected Obsidian capture location is the explicit
-destination. A project location writes directly into its Tasks/ folder;
-a General location writes into Unassigned/. Do not re-route those existing
-notes according to the laptop's current repository when they sync.
-
-## Capture and recovery
-
-Accept a one-sentence note or voice transcript directly in its destination.
-Missing frontmatter is valid and means captured. Do not ask for stage,
-priority, estimate, date, labels, or acceptance criteria before saving.
-
-Preserve the original wording. When Pi creates a note, generate a
-collision-resistant ID and filename. When refining a mobile note without
-an ID, assign one once and retain the existing filename. Store the user's
-original text in Original capture. Never overwrite an unrelated note.
-
-A valid marker or explicit project can initialize a minimal project on
-capture. If the selected project is new, create its Tasks folder,
-PROJECT.md, and task view from the templates; richer planning can wait.
-Do not attach the current repository to an explicitly different project.
-Its repository fields remain unspecified unless the user supplied that
-association. General needs no project brief or project ID.
-
-General is a deliberate destination, not a mandatory intermediate stop.
-Do not automatically move General captures into a project based on their
-content or the current repository. Change their destination only when the
-user asks or gives a clear subsequent routing instruction. Project-bound
-captures go straight to their project without a later sorting step.
-
-If routing is malformed, conflicting, or unresolved, and there is a
-thought to preserve, save one note in General with the full original
-request and a short Routing issue. Examples include conflicting options,
-a missing or invalid project ID, an ambiguous project name, and an invalid
-marker. Do not silently send the note to the repo's project, duplicate it
-in two destinations, or discard the user's intended destination. State
-where it was saved and the routing issue in the confirmation.
-
-If there is no thought, ask what to capture instead of creating an empty
-note. If the configured work_root is absent or unusable, or the write
-fails, say the capture was not saved and retain the original text in the
-response. Do not claim success before the file exists. After an interrupted
-write, check whether the intended file already contains the captured text
-before retrying so that one attempted capture does not become two notes.
-
-Creating a capture does not authorize implementing it. The work prompt's
-explicit task selector, "next", or another clear user instruction does.
+Known task-ID commands look up active and archived project-owned records
+globally, ignoring binding and default. Explicit --project restricts lookup.
+Route instead requires --project as its destination and keeps source lookup
+global. Duplicate IDs fail rather than selecting one. List, archive, and
+healer support --all-projects for project-owned records only; it cannot be
+combined with --project. List's --all controls done and archived visibility
+separately. Healer normally repairs the current project; broad repair requires
+explicit --all-projects. Global prefix safety checks remain in either mode.
 
 ## Work selection and checkpoints
 
-For work, honor a leading --project <id> before repository discovery.
-Otherwise use the current repository's valid .shortbow.json. Resolve the
-selected project's PROJECT.md and relevant notes. Missing or invalid
-routing or missing project data needs correction before execution;
-General is not a default implementation project. --general applies only
-to capture.
+For project-scoped work, resolve the explicit project, repository binding,
+then configured default. A known task ID instead uses global lookup unless
+an explicit project restricts it. Read the task's project brief and context.
+A project selection does not authorize changes in an unrelated checkout;
+verify the implementation repository before editing.
 
-A project override selects the task records; it does not authorize code
-changes in an unrelated checkout. Verify the implementation repository
-against the selected project before editing. A task ID must belong to
-the selected project unless a different project was explicitly requested.
-
-Checkpoint is the exception to directory-based selection: when no
-selector is supplied, use the task actually active in this session,
-even if the working directory changed. Do not save a handoff to another
-project because of a directory change or a capture into another destination.
-An explicit checkpoint selector resolves its task using the work rules.
+With no checkpoint selector, use the task active in this session, even if
+the working directory changed. An explicit task ID uses global lookup unless
+a project restricts it. Capturing elsewhere never changes the active task.
+Creating a capture does not authorize implementation.
 
 ## Project-scoped preparation
 

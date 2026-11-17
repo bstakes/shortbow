@@ -10,10 +10,10 @@ $ARGUMENTS
 
 With no selector, use the task actually active in this session, retaining
 its recorded project and path even if the working directory changed.
-With an explicit selector, resolve that task under the workflow's project
-selection rules. If the task remains ambiguous, ask which one to pause.
-Capture overrides never change which task is active. --general applies
-only to capture and must not redirect a checkpoint into the General inbox.
+With an explicit task ID, search active and archived project-owned records
+globally unless --project restricts lookup. Duplicate IDs fail. If the task
+remains ambiguous, ask which one to pause. Capture overrides never change
+which task is active.
 
 Re-read its current brief and relevant newly received changes.
 For a pause, save any revision mismatch immediately: retain the revision

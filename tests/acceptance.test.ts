@@ -17,9 +17,8 @@ const text = (path: string) => readFileSync(path, "utf8");
 interface Task {
   id: string;
   path: string;
-  project: string | null;
+  project: string;
   hash: string;
-  warning: string | null;
   done: boolean;
   content: string;
   checkpoint_path: string | null;
@@ -64,16 +63,6 @@ function repo(name = "repo", project: string | null = "foobar"): string {
   mkdirSync(join(dir, ".git/refs/heads"), { recursive: true });
   if (project !== null) put(join(dir, ".shortbow.json"), JSON.stringify({ version: 1, project }));
   return dir;
-}
-function legacy(thought = "Legacy thought"): Task {
-  const path = join(work, "unassigned/legacy.md");
-  put(path, `---
-id: T-00001
-done: false
----
-${thought}
-`);
-  return json(["show", "T-00001", "--general"]);
 }
 function show(task: Task): Task { return json(["show", task.id]); }
 function support(task: Task, name: string): string { return join(dirname(task.path), task.id, name); }
@@ -151,11 +140,12 @@ describe("stage1 configuration, capture and discovery", () => {
     }
   });
 
-  test("human capture keeps routing warnings on stderr alongside the task ID and path", () => {
+  test("invalid explicit capture selection fails without saving in the default", () => {
     const result = run(["quiver", "add", "--project", "../invalid", "--filename", "Fallback.md", "Keep this thought"]);
-    expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toBe(`T-IN00001 ${join(work, "projects/inbox/tasks/Fallback.md")}\n`);
-    expect(result.stderr).toContain("Saved in default project inbox");
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Invalid project");
+    expect(existsSync(join(work, "projects/inbox/tasks"))).toBe(false);
   });
 
   test("failed human captures do not print a task ID or saved path", () => {
@@ -268,29 +258,27 @@ describe("stage1 configuration, capture and discovery", () => {
     const task = capture("Investigate foobar, without rerouting");
     expect(task.project).toBe("inbox");
     expect(dirname(task.path)).toBe(join(work, "projects/inbox/tasks"));
-    expect(task.warning).toBeNull();
     expect(task.id).toMatch(/^T-IN\d{5}$/);
   });
-  test("invalid routing syntax falls back but unknown projects never create storage", () => {
-    const task = capture("Keep this thought", ["--project", "../escape"]);
-    expect(task.project).toBe("inbox");
-    expect(task.warning).toBeTruthy();
-    expect(text(task.path)).toContain("Keep this thought");
-    const before = text(task.path);
-    failure(["capture", "--project", "missing", "Keep explicit ownership"]);
-    expect(json<Task[]>(["list", "--project", "inbox"])).toHaveLength(1);
-    expect(text(task.path)).toBe(before);
+  test("invalid explicit selection never falls back or creates storage", () => {
+    for (const project of ["../escape", "missing"]) {
+      const result = run(["capture", "--json", "--project", project, "Keep explicit ownership"]);
+      expect(result.code).not.toBe(0);
+      expect(result.stdout).toBe("");
+    }
+    expect(json<Task[]>(["list", "--project", "inbox"])).toEqual([]);
     expect(existsSync(join(work, "projects/missing"))).toBe(false);
-    expect(existsSync(join(work, "unassigned"))).toBe(false);
     expect(existsSync(join(root, "escape"))).toBe(false);
   });
-  test("malformed marker and unknown marker version save with routing warnings", () => {
+  test("malformed and stale bindings fail without default-project writes", () => {
     const dir = repo();
-    for (const marker of ["broken", '{"version":2,"project":"foobar"}']) {
+    for (const marker of ["broken", '{"version":2,"project":"foobar"}', '{"version":1,"project":"missing"}']) {
       put(join(dir, ".shortbow.json"), marker);
-      const task = json(["capture", "--stdin"], dir, "Preserve me");
-      expect(task.project).toBe("inbox");
-      expect(task.warning).toBeTruthy();
+      const result = run(["capture", "--json", "--stdin"], dir, "Preserve ownership");
+      expect(result.code).not.toBe(0);
+      expect(result.stdout).toBe("");
+      expect(text(join(dir, ".shortbow.json"))).toBe(marker);
+      expect(existsSync(join(work, "projects/inbox/tasks"))).toBe(false);
     }
   });
   test("literal -- input and flags following thought text stay data", () => {
@@ -355,7 +343,7 @@ describe("stage1 configuration, capture and discovery", () => {
   });
   test("listing never creates missing destination folders", () => {
     rmSync(work, { recursive: true });
-    expect(json<Task[]>(["list", "--project", "new"])).toEqual([]);
+    failure(["list", "--project", "new"]);
     expect(existsSync(work)).toBe(false);
   });
   test("project link preserves unrelated metadata and requires explicit rebinding", () => {
@@ -407,7 +395,7 @@ describe("stage2 identity, definition and completion", () => {
     const mobile = join(work, "projects/foo/tasks/mobile.md");
     put(mobile, "A mobile thought\n");
     failure(["adopt", mobile, "--if-match", hash("old")], 3);
-    const nested = join(work, "unassigned/T-foo/research.md");
+    const nested = join(work, "projects/foo/tasks/T-foo/research.md");
     put(nested, "Research\n");
     failure(["adopt", nested, "--if-match", hash(text(nested))]);
     put(mobile, "---\nkind: task\nstatus: review\n---\nLegacy\n");
@@ -597,13 +585,12 @@ describe("capture-first contract", () => {
     expect(second.content).toContain("A revised outcome.");
     expect(second.content).not.toContain("Clarified outcome with an observable check.");
   });
-  test("a missing routing value still preserves literal capture text in the default", () => {
+  test("a missing project option value fails without saving a task", () => {
     const result = run(["capture", "--json", "--project", "--", "Keep my whole thought"]);
-    expect(result.code, result.stderr).toBe(0);
-    const task = JSON.parse(result.stdout) as Task;
-    expect(task.project).toBe("inbox");
-    expect(task.warning).toBeTruthy();
-    expect(text(task.path)).toContain("Keep my whole thought");
+    expect(result.code).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Missing value for --project");
+    expect(existsSync(join(work, "projects/inbox/tasks"))).toBe(false);
   });
 });
 
@@ -616,23 +603,22 @@ describe("quiver and task-work commands", () => {
     const foo = capture("Foo task", ["--project", "foo"]);
     const bar = capture("Bar task", ["--project", "bar"]);
     const general = capture("Default task");
-    const old = legacy();
     expect(json<Task[]>(["quiver", "list"], nested).map(t => t.id)).toEqual([foo.id]);
     expect(json<Task[]>(["quiver", "list", "--project", "bar"], nested).map(t => t.id)).toEqual([bar.id]);
     expect(json<Task[]>(["quiver", "list"], root).map(t => t.id)).toEqual([general.id]);
-    expect(json<Task[]>(["quiver", "list", "--general"], nested).map(t => t.id)).toEqual([old.id]);
     expect(json<Task[]>(["list"], nested)).toEqual(json<Task[]>(["quiver", "list"], nested));
   });
-  test("all-projects includes General and pending captures without consulting the marker", () => {
+  test("all-projects includes only project records without consulting the marker", () => {
     const dir = repo("broken-marker"); put(join(dir, ".shortbow.json"), "broken");
-    const general = legacy("General");
+    const ignored = join(work, "unassigned/old.md"); put(ignored, "---\nid: T-OLD\n---\nIgnored\n");
     const foo = capture("Foo", ["--project", "foo"]), bar = capture("Bar", ["--project", "bar"]);
     const mobile = join(work, "projects/new/tasks/mobile.md"); put(mobile, "Pending mobile task\n");
     put(join(work, "projects/foo/tasks/T-support/research.md"), "Not a task\n");
     const args = ["quiver", "list", "--all-projects"];
     const tasks = json<Task[]>(args, dir);
-    expect(tasks.map(t => t.path)).toEqual([general.path, bar.path, foo.path, mobile]);
-    expect(tasks[3]!.id).toBeNull();
+    expect(tasks.map(t => t.path)).toEqual([bar.path, foo.path, mobile]);
+    expect(tasks[2]!.id).toBeNull();
+    expect(text(ignored)).toContain("Ignored");
     expect(json<Task[]>(["list", "--all-projects"], dir)).toEqual(tasks);
     expect(json<Task[]>(["quiver", "list", "--project", "foo"], dir).map(t => t.id)).toEqual([foo.id]);
     expect(run(["quiver", "list", "--json"], dir).code).toBe(1);
@@ -663,9 +649,9 @@ describe("quiver and task-work commands", () => {
     const trailing = run(["quiver", "add", "--json", "Keep this", "--all-projects"]);
     expect(trailing.code, trailing.stderr).toBe(0);
     expect((JSON.parse(trailing.stdout) as Task).content).toContain("Keep this --all-projects");
-    const recovered = json(["quiver", "add", "--project", "--stdin"], root, "Do not lose this");
-    expect(recovered.project).toBe("inbox"); expect(recovered.warning).toBeTruthy();
-    expect(json<Task[]>(["quiver", "list", "--all-projects"])).toHaveLength(5);
+    const invalid = run(["quiver", "add", "--json", "--project", "--stdin"], root, "Do not reroute this");
+    expect(invalid.code).toBe(2); expect(invalid.stdout).toBe("");
+    expect(json<Task[]>(["quiver", "list", "--all-projects"])).toHaveLength(4);
     failure(["quiver", "add"], 2);
     failure(["quiver", "add", "--stdin", "--file", file], 2);
   });
@@ -690,10 +676,11 @@ describe("quiver and task-work commands", () => {
     expect(text(task.path)).toBe(task.content);
   });
   test("nock tolerates missing or unsafe optional context without exposing linked content", () => {
-    const general = legacy("No context");
-    const loaded = json<Task & { project_content: null; checkpoint_content: null }>(["nock", general.id]);
+    const missing = capture("No context", ["--project", "bar"]);
+    rmSync(join(work, "projects/bar/PROJECT.md"));
+    const loaded = json<Task & { project_content: null; checkpoint_content: null }>(["nock", missing.id]);
     expect(loaded.project_content).toBeNull(); expect(loaded.checkpoint_content).toBeNull();
-    expect(existsSync(join(dirname(general.path), general.id))).toBe(false);
+    expect(existsSync(join(dirname(missing.path), missing.id))).toBe(false);
     const task = capture("With unsafe context", ["--project", "foo"]);
     const project = join(work, "projects/foo/PROJECT.md"), secret = join(root, "secret.md");
     put(secret, "Private external content"); rmSync(project); symlinkSync(secret, project);
@@ -917,25 +904,23 @@ describe("ordinary project routing and legacy boundaries", () => {
       }
     }
   });
-  test("legacy scopes are read-only destinations and unassigned notes cannot acquire new IDs", () => {
-    const old = legacy("Searchable legacy needle");
-    const pending = join(work, "unassigned/mobile.md"); put(pending, "Pending legacy needle\n");
-    expect(json<Task[]>(["list", "--unassigned"]).map(t => t.path).sort()).toEqual([old.path, pending].sort());
-    expect(json<Task[]>(["list", "--general"])).toEqual(json<Task[]>(["list", "--unassigned"]));
-    expect(json<Task[]>(["list", "--all-projects"]).map(t => t.path)).toContain(old.path);
-    expect(json(["show", old.id, "--general"]).path).toBe(old.path);
-    expect(json(["show", old.id, "--unassigned"]).path).toBe(old.path);
+  test("removed unassigned storage is neither searched nor mutated", () => {
+    const old = join(work, "unassigned/old.md");
+    const pending = join(work, "unassigned/mobile.md");
+    put(old, "---\nid: T-OLD\ndone: false\n---\nOld task\n");
+    put(pending, "Pending ignored note\n");
+    const before = text(old);
+    expect(json<Task[]>(["list", "--all-projects"])).toEqual([]);
+    for (const command of ["show", "done", "reopen"]) failure([command, "T-OLD"]);
     failure(["adopt", pending, "--if-match", hash(text(pending))]);
-    expect(text(pending)).toBe("Pending legacy needle\n");
+    expect(text(pending)).toBe("Pending ignored note\n");
     const task = capture("Ordinary task");
     for (const flag of ["--general", "--unassigned"]) {
-      failure(["capture", flag, "Not a new legacy task"]);
-      failure(["route", task.id, flag, "--if-match", task.hash]);
+      for (const args of [["list", flag], ["show", task.id, flag], ["capture", flag, "No destination"], ["route", task.id, flag, "--if-match", task.hash]]) {
+        expect(failure(args, 2).stderr).toContain(`Unknown option: ${flag}`);
+      }
     }
-    json(["done", old.id, "--general"]);
-    expect(json(["show", old.id, "--general"]).done).toBe(true);
-    json(["reopen", old.id, "--general"]);
-    expect(show(old).done).toBe(false);
+    expect(text(old)).toBe(before);
     failure(["route", task.id, "--project", "missing", "--if-match", task.hash]);
     expect(existsSync(join(work, "projects/missing"))).toBe(false);
     const dir = repo("missing-project-link", null);

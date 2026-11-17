@@ -71,7 +71,7 @@ test('a malformed note claiming the next ID blocks publication rather than dupli
 test('legacy GUID and numeric tasks keep their identity and completion behavior', () => {
   const { app } = fixture(); register(app);
   for (const id of ['T-dde8c6f6-8893-4506-9011-2da5e312f541', 'T-00001']) {
-    const path = join(app.prepare(null), `${id}.md`);
+    const path = join(app.prepare('shortbow'), `${id}.md`);
     writeFileSync(path, captured('Legacy', id));
     const legacy = app.find(id);
     expect(app.adopt(path, legacy.hash).id).toBe(id);
@@ -80,15 +80,11 @@ test('legacy GUID and numeric tasks keep their identity and completion behavior'
   expect(app.capture('New', { project: 'shortbow' }).id).toBe('T-SB00001');
 });
 
-test('new tasks cannot bypass project registration or allocate in unassigned storage', () => {
+test('new tasks cannot bypass project registration', () => {
   const { root, app } = fixture();
   expect(() => app.capture('Unknown', { project: 'missing' })).toThrow('quest');
   expect(existsSync(join(root, 'projects', 'missing'))).toBe(false);
-  expect(() => app.capture('Unassigned', { general: true })).toThrow('legacy');
-  expect(() => app.capture('Unassigned', { unassigned: true })).toThrow('legacy');
-  const path = join(app.prepare(null), 'mobile.md'); writeFileSync(path, 'Mobile body');
-  expect(() => app.adopt(path, hash('Mobile body'))).toThrow('project');
-  expect(readFileSync(path, 'utf8')).toBe('Mobile body');
+  expect(existsSync(join(root, '.shortbow'))).toBe(false);
 });
 
 test('prefixes are mandatory, immutable, unique and permanently owned', () => {

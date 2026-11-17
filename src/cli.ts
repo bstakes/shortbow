@@ -17,7 +17,7 @@ Commands:
   quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
                                         Create a project, prompting for its prefix
   healer [--project <id> | --all-projects]
-                                        Repair project folders, reporting unresolved issues
+                                        Repair the current project, or all with --all-projects
   quiver add [--filename <name>] [<text> | --stdin | --file <path>]
                                         Capture a task
   quiver list [--all] [--all-projects]   List open tasks, or all with --all
@@ -42,12 +42,10 @@ Commands:
 Options:
   --help                  Show this usage information
   --json                  Print results as JSON
-  --unassigned            Select legacy unassigned records, not a destination
-  --general               Deprecated alias for --unassigned
   --project <id>          Select a project
   --prefix <PREFIX>       Required project ID prefix, uppercase letters only
   --default-project <id> Set the configured default project
-  --all-projects          List all projects and legacy unassigned records
+  --all-projects          Select all projects instead of the current project
   --all                   Include done and archived tasks when listing
   --stdin                 Read input from stdin
   --file <path>           Read input from a file
@@ -61,6 +59,9 @@ Options:
 
 Options vary by command. Put capture options before the first text argument;
 everything after that argument is captured as text, including flags.
+Project scope uses --project or --all-projects, then a local binding, then the
+configured default. Broken bindings fail. Known task IDs are looked up across
+projects unless --project restricts lookup. Route requires an explicit destination.
 
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
@@ -68,7 +69,7 @@ Aliases: capture = quiver add, list = quiver list, show = nock,
 export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'help', 'general', 'unassigned', 'stdin', 'replace', 'link', 'all-projects', 'all']);
+  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all']);
   const valued = new Set(['project', 'prefix', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -77,16 +78,13 @@ function parse(args: string[], capture: boolean) {
       const key = arg.slice(2);
       if (!flags.has(key) && !valued.has(key)) fail(`Unknown option: ${arg}`, 2);
       const repeated = Object.hasOwn(options, key);
-      if (repeated && !(capture && (key === 'project' || key === 'general'))) fail(`Repeated option: ${arg}`, 2);
-      if (flags.has(key)) { Object.assign(options, { [key]: true }); if (repeated) options.project = '../conflicting-destination'; }
+      if (repeated) fail(`Repeated option: ${arg}`, 2);
+      if (flags.has(key)) Object.assign(options, { [key]: true });
       else {
         const value = args[i + 1];
-        if (value === undefined || value.startsWith('--')) {
-          if (capture && key === 'project') { options.project = '../missing-project-value'; continue; }
-          fail(`Missing value for ${arg}`, 2);
-        }
+        if (value === undefined || value.startsWith('--')) fail(`Missing value for ${arg}`, 2);
         i++;
-        Object.assign(options, { [key]: repeated ? '../conflicting-destination' : value });
+        Object.assign(options, { [key]: value });
       }
     } else {
       positional.push(arg);
@@ -111,7 +109,7 @@ async function main() {
   const key = aliases[requested] ?? requested;
   const { options: o, positional: p } = parse(args, key === 'quiver add');
   if (o.help && ['config', 'project', 'artifact', 'quiver'].includes(key)) { console.log(usage); return; }
-  const scoped = ['json', 'general', 'unassigned', 'project'];
+  const scoped = ['json', 'project'];
   const allowed: Record<string, string[]> = {
     init: ['json', 'work-root'],
     'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
@@ -185,7 +183,6 @@ async function main() {
   else if (key === 'quiver add') {
     const task = result as ReturnType<Shortbow['capture']>;
     console.log(`${task.id} ${task.path}`);
-    if (task.warning) console.error(task.warning);
   }
   else if (key === 'healer') {
     const reports = result as ReturnType<Shortbow['healer']>;

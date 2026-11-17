@@ -39,38 +39,37 @@ renamed.
 | `/work next` | Execute an eligible task in the current project |
 | `/work T-123` | Resume a specific task in the current project |
 | `/checkpoint` | Save the active task's handoff and pause |
-| `/capture --general Some thought` | Save in the General inbox, even inside a linked repo |
 | `/capture --project other-project Some thought` | Save directly in the specified project |
-| `/capture -- --general should be a supported flag` | Capture literal text beginning with an option-like word |
+| `/capture -- --literal text` | Capture literal text beginning with an option-like word |
 
 These are custom Pi prompt templates supplied by this kit. Capture routing is
 interpreted by the workflow, not by Pi's own CLI:
 
 ```text
-/capture [--general | --project <id>] [--] <thought>
+/capture [--project <id>] [--] <thought>
 ```
 
-An explicit `--general` or `--project` bypasses repository lookup and applies
-only to that capture. It does not change your working directory, repo marker,
-or active task. The next ordinary capture still uses the repo's project.
-`/work` continues to use its normal project-selection rules; `/checkpoint`
-continues the active task, including after a capture sent elsewhere.
+Explicit `--project` bypasses repository lookup for one capture. Otherwise,
+use the current Git checkout/worktree root's binding, then configured
+`default_project`. A missing binding may fall back; a present invalid or
+broken binding fails. Invalid, repeated, or conflicting options fail too.
+Capture never saves elsewhere with a warning. Every selected project must
+exist; capture requires a registered prefix-bearing project.
 
-With no override, capture reads `.shortbow.json` at the current Git
-checkout/worktree root. If there is no valid marker, it preserves the thought
-in the General inbox at `Work/Unassigned/`. A malformed marker is reported
-alongside that capture. An old conversation never overrides the current repo.
+An override changes neither the marker nor the working directory or active
+task. The next plain capture resolves the current project again. Put options
+before text; `--` makes the remaining text literal. A project mentioned in
+the thought does not select it. Ask when a requested destination is ambiguous.
 
-Missing option values, contradictory routing options, or invalid project IDs
-also preserve the full raw capture in General with a routing issue, rather
-than silently using the repo's project. `--` ends option parsing, so the text
-after it is treated literally.
+Known task-ID commands search active and archived project-owned records
+globally unless an explicit project restricts lookup. Route requires an
+explicit project destination and looks up its source globally. Duplicate IDs
+fail. List, archive, and healer support `--all-projects` for project-owned
+records only. List's `--all` separately includes done and archived tasks.
+Healer defaults to the current project; broad repair needs explicit
+`--all-projects`, while prefix safety checks remain global.
 
-The optional global instruction snippet applies the same rules to deliberate
-requests such as “capture this in general” or “capture this for bar.” Merely
-mentioning another project in the thought does not change its destination.
-
-## Mobile capture: project locations and General
+## Mobile capture: project locations
 
 Configure one Obsidian Quick Capture location for each frequently used project:
 
@@ -84,11 +83,8 @@ Pin the most-used project to a widget; other projects remain in the location
 picker. An ordinary note created in the same Tasks folder is also valid.
 The project is already known, so there is no later project-sorting step.
 
-Optionally add a location named **General** that creates new notes in
-`Work/Unassigned/`. Choose it for thoughts that do not belong to the project
-you are currently working on, or whose project you have not decided yet.
-Mobile routing follows the location you choose; it does not inspect a repo
-marker.
+Mobile routing follows the project location you choose; it does not inspect
+a repository marker.
 
 Quick Capture is available in Obsidian 1.14+ on iOS 26+. Native voice capture
 is available in the public Obsidian 1.15 release on iOS 26. Ordinary notes
@@ -107,11 +103,6 @@ A capture is the first version of a task note. Pi expands it in place while
 preserving your original text. It maintains acceptance criteria, dependencies,
 specification revisions, and a concise checkpoint. Work stays in the code
 repository; the current task remains outside it.
-
-The **General inbox** uses the existing `Work/Unassigned/` folder, so existing
-notes do not need to move. It receives intentional General captures and
-captures without a valid project route. Known projects receive their captures
-directly unless General was explicitly selected.
 
 ## Install or update on your laptop
 
@@ -145,7 +136,7 @@ Its JSON, YAML frontmatter, and Base structure have been checked. Git root
 discovery has been checked from a nested directory and a linked worktree.
 The workflow has not been executed inside your Pi installation or vault.
 
-After installation, check a normal repo capture, a `--general` capture, and a
+After installation, check a normal repo capture and a
 `--project <other-id>` capture. Then make another normal capture and confirm
 it still goes to the original repo's project. The capture-only checklist in
 `SETUP.md` covers these routes; it does not implement the sample tasks.

@@ -6,7 +6,7 @@ import { identity, parseNote } from './notes.ts';
 export type MoveOperation = 'route' | 'archive' | 'reopen';
 export interface Move { from: string; to: string; digest: string; directory: boolean }
 export interface Journal {
-  version: 1; id: string; project: string | null; moves: Move[];
+  version: 1; id: string; project: string; moves: Move[];
   operation?: 'archive' | 'reopen';
   completion?: { before: string; content: string };
 }
@@ -40,7 +40,7 @@ export function journalPath(root: string, id: string) { return safePath(root, jo
 function validDefinition(root: string, path: string, id: string) {
   safePath(root, path);
   const rel = path.slice(resolve(root).length + 1).replaceAll('\\', '/');
-  if (!/^(unassigned|projects\/[a-z0-9][a-z0-9_-]*\/(tasks|archive))\/[^/]+\.md$/.test(rel)) fail('Invalid route journal definition');
+  if (!/^projects\/[a-z0-9][a-z0-9_-]*\/(tasks|archive)\/[^/]+\.md$/.test(rel)) fail('Invalid route journal definition');
   if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid route identity');
 }
 function validateJournal(root: string, id: string, j: Journal): Journal {
@@ -50,14 +50,13 @@ function validateJournal(root: string, id: string, j: Journal): Journal {
   if (j.operation !== undefined && j.operation !== 'archive' && j.operation !== 'reopen') fail('Invalid route operation');
   for (const p of [definition.from, definition.to]) { if (typeof p !== 'string' || p !== resolve(p)) fail('Invalid route path'); validDefinition(root, p, id); }
   if (definition.from === definition.to || basename(definition.from) !== basename(definition.to)) fail('Invalid route journal');
-  if (j.project !== null && (typeof j.project !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(j.project))) fail('Invalid route project');
-  const destination = j.project === null ? join(root, 'unassigned') : join(root, 'projects', j.project);
-  if (j.project === null ? dirname(definition.to) !== destination :
-      !['tasks', 'archive'].some(area => dirname(definition.to) === join(destination, area))) fail('Route journal destination mismatch');
+  if (typeof j.project !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(j.project)) fail('Invalid route project');
+  const destination = join(root, 'projects', j.project);
+  if (!['tasks', 'archive'].some(area => dirname(definition.to) === join(destination, area))) fail('Route journal destination mismatch');
   if (j.operation !== undefined) {
     const fromArea = j.operation === 'archive' ? 'tasks' : 'archive';
     const toArea = j.operation === 'archive' ? 'archive' : 'tasks';
-    if (j.project === null || dirname(definition.from) !== join(destination, fromArea) ||
+    if (dirname(definition.from) !== join(destination, fromArea) ||
         dirname(definition.to) !== join(destination, toArea)) fail('Invalid completion move');
     const c = j.completion;
     if (!c || typeof c.before !== 'string' || !/^[a-f0-9]{64}$/.test(c.before) ||
@@ -95,7 +94,7 @@ function checkAbsentSupport(root: string, j: Journal) {
     if (existsSync(support)) fail(`Route support appeared: ${support}; pending journal ${journalPath(root, j.id)} (${def.from} -> ${def.to})`, 3);
   }
 }
-export function resumeRoute(root: string, id: string, project: string | null, expected: string | undefined, hook?: RouteHook, operation: MoveOperation = 'route'): string | null {
+export function resumeRoute(root: string, id: string, project: string, expected: string | undefined, hook?: RouteHook, operation: MoveOperation = 'route'): string | null {
   const j = pendingRoute(root, id); if (!j) return null;
   const def = j.moves[j.moves.length - 1]!;
   const context = `pending journal ${journalPath(root, id)} (${def.from} -> ${def.to})`;
@@ -134,7 +133,7 @@ export function resumeRoute(root: string, id: string, project: string | null, ex
   rmSync(journalPath(root, id));
   return def.to;
 }
-export function startRoute(root: string, id: string, from: string, to: string, project: string | null, expected: string | undefined, hook?: RouteHook, transition?: { operation: 'archive' | 'reopen'; content: string }) {
+export function startRoute(root: string, id: string, from: string, to: string, project: string, expected: string | undefined, hook?: RouteHook, transition?: { operation: 'archive' | 'reopen'; content: string }) {
   const original = readOwned(root, from);
   checkHash(original, expected, true);
   preflightSupport(root, id, from, to);

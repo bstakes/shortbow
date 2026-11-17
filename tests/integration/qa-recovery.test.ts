@@ -9,8 +9,8 @@ import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-repair-02-')); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('foo', undefined, false, 'FO'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-function legacyTask(text: string) {
-  const path = join(app.prepare(null), 'legacy.md');
+function importedTask(text: string) {
+  const path = join(app.prepare('inbox'), 'legacy.md');
   writeFileSync(path, captured(text, 'T-legacy'));
   return app.find('T-legacy');
 }
@@ -20,7 +20,7 @@ function cli(args: string[], input = 'Replacement\n') {
   return Bun.spawnSync([process.execPath, 'run', join(import.meta.dir, '../../src/cli.ts'), ...args, '--json'], { cwd: root, env: { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, 'config') }, stdin: Buffer.from(input), stdout: 'pipe', stderr: 'pipe' });
 }
 for (const boundary of ['journal-saved', 'definition-moved'] as RouteBoundary[]) for (const side of ['source', 'destination']) test(`SB-R1 negative support preconditions at ${boundary}/${side}`, () => {
-  const task = legacyTask('Keep exact bytes');
+  const task = importedTask('Keep exact bytes');
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, at => { if (at === boundary) throw Error('stop'); })).toThrow('stop');
   const destination = join(app.folder('foo'), basename(task.path));
   const support = join(dirname(side === 'source' ? task.path : destination), task.id!);
@@ -35,7 +35,7 @@ for (const boundary of ['journal-saved', 'definition-moved'] as RouteBoundary[])
   rmSync(support, { recursive: true }); expect(app.route(task.id!, { project: 'foo' }, task.hash).id).toBe(task.id);
 });
 for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as RouteBoundary[]) test(`SB-R2 all mutation commands guarded at ${boundary}`, () => {
-  const task = legacyTask('Keep');
+  const task = importedTask('Keep');
   app.checkpoint(task.id!, Buffer.from('Resume'), undefined); app.artifactWrite(task.id!, 'research.md', Buffer.from('Research'), false, undefined);
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, at => { if (at === boundary) throw Error('stop'); })).toThrow('stop');
   const destination = join(app.folder('foo'), basename(task.path)), current = boundary === 'definition-moved' ? destination : task.path;
@@ -52,7 +52,7 @@ for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as
   expect(readFileSync(routed.checkpoint_path!, 'utf8')).toBe('Resume'); expect(readFileSync(routed.artifacts[0]!, 'utf8')).toBe('Research');
 });
 test('SB-R3 malformed prefixes/body references do not identify a candidate; exact damaged records do', () => {
-  const folder = app.prepare(null), path = join(folder, 'valid.md'); writeFileSync(path, captured('Keep', 'T-foo'));
+  const folder = app.prepare('inbox'), path = join(folder, 'valid.md'); writeFileSync(path, captured('Keep', 'T-foo'));
   writeFileSync(join(folder, 'prefix.md'), captured('Other', 'T-foobar').replace('done: false', 'done: "false"'));
   writeFileSync(join(folder, 'reference.md'), captured('See T-foo', 'T-other').replace('done: false', 'done: "false"'));
   expect(cli(['show', 'T-foo']).exitCode).toBe(0); expect(cli(['done', 'T-foo']).exitCode).toBe(0);
@@ -70,11 +70,11 @@ test('SB-R4 unknown quoted metadata is preserved across the mobile lifecycle', (
   expect(readFileSync(path, 'utf8')).toContain(extra); expect(readFileSync(path, 'utf8')).toContain(body);
 });
 test('SB-R5 isolate unsafe discovery entries but reject explicit scopes and writes', () => {
-  const task = app.capture('Keep', { project: 'foo' }); const general = app.prepare(null);
-  const noteLink = join(general, 'linked.md'), projectLink = join(app.root, 'projects/alias'); symlinkSync(task.path, noteLink); symlinkSync(join(app.root, 'projects/foo'), projectLink);
+  const task = app.capture('Keep', { project: 'foo' }); const folder = app.prepare('inbox');
+  const noteLink = join(folder, 'linked.md'), projectLink = join(app.root, 'projects/alias'); symlinkSync(task.path, noteLink); symlinkSync(join(app.root, 'projects/foo'), projectLink);
   app.artifactWrite(task.id!, 'safe.md', Buffer.from('Safe'), false, undefined);
   const supportLink = join(dirname(task.path), task.id!, 'linked.md'); symlinkSync(task.path, supportLink);
-  const listed = cli(['list', '--general']); expect(listed.exitCode).toBe(0); expect(JSON.parse(listed.stdout.toString())).toEqual([]); expect(listed.stderr.toString()).toContain(noteLink);
+  const listed = cli(['list', '--project', 'inbox']); expect(listed.exitCode).toBe(0); expect(JSON.parse(listed.stdout.toString())).toEqual([]); expect(listed.stderr.toString()).toContain(noteLink);
   const shown = cli(['show', task.id!]); expect(shown.exitCode).toBe(0); expect(shown.stderr.toString()).toContain(projectLink); expect(shown.stderr.toString()).toContain(supportLink);
   expect(JSON.parse(shown.stdout.toString()).artifacts).toEqual([join(dirname(task.path), task.id!, 'safe.md')]);
   expect(cli(['done', task.id!]).exitCode).not.toBe(0);

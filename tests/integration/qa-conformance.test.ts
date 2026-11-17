@@ -75,10 +75,10 @@ for (const existing of [false, true]) test(`SB-E1 capture requires an existing p
 });
 for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for (const eol of ['\n', '\r\n']) {
   for (const identified of [true, false]) test(`SB-E2 ${spelling}, EOL ${eol.length}, identified ${identified}`, () => {
-    const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md');
+    const path = join(app.prepare('inbox'), 'mobile.md');
     const raw = ['---', '# Keep comment', ...(identified ? ['kind: task', 'id: T-mobile'] : []), `done: ${spelling} # completion`, "'custom:key': { keep: [a, b] } # unknown", '---', 'Keep body', ''].join(eol);
     writeFileSync(path, raw);
-    expect(app.list(identified ? { general: true } : { project: 'inbox' }, false, true)[0]!.done).toBe(spelling.toLowerCase() === 'true');
+    expect(app.list({ project: 'inbox' }, false, true)[0]!.done).toBe(spelling.toLowerCase() === 'true');
     const adopted = app.adopt(path, hash(raw));
     const after = readFileSync(path, 'utf8');
     if (identified) expect(after).toBe(raw);
@@ -100,7 +100,7 @@ for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for 
   });
 }
 for (const id of ['mytask', '42', 'T-', 'null', '[T-mobile]']) test(`SB-E3 malformed stored ID ${id} is operational`, () => {
-  const path = join(app.prepare(null), 'mobile.md');
+  const path = join(app.prepare('inbox'), 'mobile.md');
   const raw = `---\nkind: task\nid: ${id}\ndone: false\n---\nKeep\n`; writeFileSync(path, raw);
   const result = cli(['adopt', path, '--if-match', hash(raw)]);
   expect(result.exitCode).toBe(1); expect(result.stdout.toString()).toBe('');

@@ -1,12 +1,12 @@
 # Shortbow v1 contract
 
-This is the approved implementation target. Current decisions here override the historical `shortbow-cli-handoff.md` and Pi starter. Shortbow uses TypeScript with Bun, flat task definitions, optional support folders, lowercase project paths, and application-owned configuration. Every project requires an explicit task-ID prefix. The base config selects an ordinary default project; there is no built-in General project. Repo markers remain separate from machine configuration.
+This is the approved implementation target. Current decisions here override the historical `shortbow-cli-handoff.md` and Pi starter. Shortbow uses TypeScript with Bun, flat task definitions, optional support folders, lowercase project paths, and application-owned configuration. Every project requires an explicit task-ID prefix. The base config selects an ordinary default project. Repo markers remain separate from machine configuration.
 
 ## Ownership and scope
 
 Shortbow stores records. It does not reason about tasks, execute work, launch agents, commit code, watch folders, or synchronize trackers. Markdown is authoritative. No database or generated index is needed. The initial version assumes one writer per task. Hash checks reject edits based on a stale read; they do not promise distributed locking against iCloud or simultaneous external editors.
 
-Keep `shortbow-starter/` and the original handoff unchanged as historical inputs. New top-level documentation is authoritative for the CLI. Do not install anything into a real vault, Pi directory, or repository other than this checkout. Tests use isolated temporary folders.
+The starter and original handoff are historical inputs; keep their routing guidance consistent with this contract. New top-level documentation is authoritative for the CLI. Do not install anything into a real vault, Pi directory, or repository other than this checkout. Tests use isolated temporary folders.
 
 ## Storage and configuration
 
@@ -24,7 +24,6 @@ Paths relative to the configured work root:
 - `projects/<project>/archive/`, completed definitions and their optional `<id>/` support folders, with the same flat layout as `tasks/`.
 - `.shortbow/prefixes/<PREFIX>`, a permanent prefix ownership claim containing its project ID.
 - `.shortbow/task-ids/<id>`, a permanent task-ID reservation.
-- `unassigned/`, legacy definitions and support only. New captures never write here.
 
 Project directories use lowercase IDs; stable-ID support folders and prefix claim filenames retain their exact case. Keep `PROJECT.md` as a filename. Capture, route, and repository linking require an existing prefix-bearing project and never invent a project brief. No empty support folders, template hierarchy, history, or Base file is mandatory.
 
@@ -46,11 +45,11 @@ Return `name`, `project`, `prefix`, the brief `path`, `tasks_path`, `archive_pat
 
 ## Project healing
 
-`healer [--project <id> | --all-projects] [--json]` explicitly reconciles existing projects with the current project structure. Without a selector it checks all entries under `projects/`, independent of repository markers and the configured default. It does not include legacy `unassigned/` storage or invent projects. An absent projects directory is an empty result.
+`healer [--project <id> | --all-projects] [--json]` explicitly reconciles existing projects with the current project structure. Without a selector it resolves the current project using the repository binding, then the configured default. Only explicit `--all-projects` checks all entries under `projects/`; an absent projects directory is an empty result in that mode. It never invents projects.
 
 For each valid prefix-bearing project, ensure sibling `tasks/` and `archive/` directories exist. Validate both directory destinations before creating either; never replace files, follow symlinks, or normalize directory spelling. Preserve project briefs, task definitions, support contents, completion state, repository links, and namespace reservations. Missing template headings or optional metadata do not require repair. This command does not move completed tasks; that is `archive`'s job.
 
-Report missing or malformed briefs, missing prefixes, noncanonical project IDs, duplicate prefixes, conflicting permanent prefix claims, and unsafe paths for manual resolution rather than guessing. Inspect all project briefs for duplicate prefixes even with explicit selection. A project with an issue is left unchanged; other selected projects can still be repaired. Existing prefix claims and ID reservations are never rebuilt or deleted. Historical uppercase layouts and lifecycle statuses are not automatically converted. There is no project schema-version field; healing currently reconciles missing directories against this contract, not numbered migrations.
+Report missing or malformed briefs, missing prefixes, noncanonical project IDs, duplicate prefixes, conflicting permanent prefix claims, and unsafe paths for manual resolution rather than guessing. Inspect all project briefs and permanent prefix claims for conflicts even when repairing only the current or an explicitly selected project. Global safety checks do not authorize repairs outside the selected scope. A project with an issue is left unchanged; other selected projects can still be repaired. Existing prefix claims and ID reservations are never rebuilt or deleted. Historical uppercase layouts and lifecycle statuses are not automatically converted. There is no project schema-version field; healing currently reconciles missing directories against this contract, not numbered migrations.
 
 JSON returns an array of `{ project, path, created, issues }`, with created directory paths and diagnostic strings. Human output distinguishes repaired, up-to-date, and needs-attention projects. Exit 0 means all selected projects are up to date after repair; exit 1 means unresolved per-project issues and still emits the report. Invalid invocation uses exit 2. Configuration or top-level storage failures follow ordinary failure behavior. Repairs are idempotent and not transactional across projects; a filesystem failure can leave earlier directory creations in place. Rerun after resolving reported issues.
 
@@ -66,53 +65,55 @@ The user config selects the local work folder. The repo marker selects the proje
 
 Entrypoint is `bun run src/cli.ts`. Package scripts provide `bun run shortbow -- ...`, `bun test`, and `bun run typecheck`. Document optional executable compilation with Bun.
 
-Each data command accepts `--json`, which writes one JSON value to stdout. Diagnostics go to stderr. Human output is brief and includes saved paths for writes. Successful `quiver add` and `capture` commands print `<id> <path>` on one line, including with a custom filename; routing warnings remain on stderr.
+Each data command accepts `--json`, which writes one JSON value to stdout. Diagnostics go to stderr. Human output is brief and includes saved paths for writes. Successful `quiver add` and `capture` commands print `<id> <path>` on one line, including with a custom filename.
 
 Exit codes:
 
-- 0: completed, including a capture saved in the configured default project with a routing warning.
+- 0: completed.
 - 1: filesystem, configuration, parsing, or other operational failure. Never claim a failed save succeeded.
 - 2: invalid invocation or missing input.
 - 3: stale content, existing destination, conflicting binding, or ambiguous identity.
 
-JSON errors may go to stderr, but stdout must contain no success value on failure. Healer's exit-1 per-project report is an explicit exception, not a claim that all repairs succeeded. Capture success exposes `id`, `path`, its resolved `project` ID, `hash`, and nullable `warning`. Legacy task reads may still report `project: null` for unassigned records. `quiver list` returns an array; `nock` returns a task with loaded context. Write results expose their actual saved `path` and `hash`.
+JSON errors may go to stderr, but stdout must contain no success value on failure. Healer's exit-1 per-project report is an explicit exception, not a claim that all repairs succeeded. Capture success exposes `id`, `path`, its resolved `project` ID, and `hash`. `quiver list` returns an array; `nock` returns a task with loaded context. Write results expose their actual saved `path` and `hash`.
 
 ## Capture and discovery
 
 Commands:
 
 - `quiver add [--project <id>] [--json] <text>`
-- `quiver add [destination] [--json] --stdin`
-- `quiver add [destination] [--json] --file <path>`
-- `quiver list [--unassigned | --project <id> | --all-projects] [--all] [--json]`
-- `nock <id> [destination] [--json]`
+- `quiver add [--project <id>] [--json] --stdin`
+- `quiver add [--project <id>] [--json] --file <path>`
+- `quiver list [--project <id> | --all-projects] [--all] [--json]`
+- `nock <id> [--project <id>] [--json]`
 - `adopt <definition-path> --if-match <hash> [--json]`
 
 Retain `capture` as an alias for `quiver add`, `list` for `quiver list`, and `show` for `nock`. Aliases share parsing, validation, and output with their canonical commands.
 
 All capture input forms accept `--filename <name>` before the text begins. Use that exact single visible filename, appending `.md` when no extension is given; reject blank names, leading dots, path separators, control characters, and non-`.md` extensions with exit 2 before allocation or storage writes. Omission keeps `<id>.md`. Never overwrite any existing destination, including a directory or symlink; collisions exit 3. This changes only the definition filename, not stable identity, support layout, discovery, or routing behavior.
 
-Capture routing is explicit project, then current repository marker, then configured `default_project`. All use that ordinary project's prefix and sequence. Explicit selection bypasses the marker and default. Overrides affect one invocation and never change config, marker, cwd, or active task. Treat literal arguments after `--` and flag-like words after the thought begins as text. Reject conflicting text input sources.
+Project-scoped commands resolve explicit `--project` or supported `--all-projects`, then the current Git root's binding, then configured `default_project`. Explicit selectors bypass binding and default. A missing binding may fall back; a present invalid, unreadable, or broken binding fails, including a binding to a nonexistent project. Invalid IDs, repeated or conflicting selectors, and missing option values fail. Capture has no warning-based fallback. Overrides affect one invocation and never change config, marker, cwd, or active task.
 
-A malformed marker, missing routing value, invalid project ID, or repeated project option may fall back once to a valid configured default with a warning naming the actual destination. If no usable default exists, fail without success output or an unassigned write. Unknown or prefixless destination projects require explicit setup, not implicit creation. Missing thought is a usage error; an unusable work root or failed save is operational failure. Other commands reject invalid scopes rather than falling back. New captures store only thought and essential identity/completion metadata, without an empty planning form.
+Validate project existence uniformly for explicit, bound, and default selections. Keep prefix requirements separate from scope resolution: capture, route destinations, repository linking, and new-ID adoption require a registered prefix-bearing project; reads do not require a prefix. Healer reports prefix problems for manual resolution. Project creation belongs to `quest`.
 
-`quiver list` and `nock` never adopt or write, and reads never trigger archive processing. By default, listings discover open tasks in `tasks/` only, excluding completed tasks and `archive/`. `--all` includes completed tasks and archived definitions within the selected scope, including ID-less notes. It can be combined with `--all-projects`; task visibility and project scope are independent. Listing resolves explicit project, repository marker, then configured default. `--all-projects` bypasses both marker and default, discovering all projects and legacy unassigned records. Reject narrower scopes combined with it. `--unassigned` explicitly scopes legacy records; `--general` is a deprecated alias, not a project or new-write destination. Reject either flag on capture and route. Discover only immediate `.md` definitions, not nested support. Task notes and plain mobile Markdown are discoverable; explicit non-tasks are excluded. Pending captures expose exact path/hash, `id: null`, and completion false when absent.
+Capture uses its resolved project's prefix and sequence. Treat literal arguments after `--` and flag-like words after the thought begins as text. Reject conflicting text input sources. Missing thought is a usage error; an unusable work root or failed save is operational failure. New captures store only thought and essential identity/completion metadata, without an empty planning form.
 
-`adopt` supplies stable identity to an existing immediate mobile definition without moving it or altering its body. Its path must be within a supported destination, not inside a support folder. Preserve existing frontmatter and comments; add only missing task identity/completion fields. Unknown metadata, including `status`, is opaque. Only `done` controls completion; adoption supplies `done: false` when it is missing and preserves an existing boolean. Malformed identity or invalid declared `done` is an error. Repeating adoption of an already identified valid task is safe with its current hash.
+`quiver list` and `nock` never adopt or write, and reads never trigger archive processing. By default, listings discover open tasks in `tasks/` only, excluding completed tasks and `archive/`. `--all` includes completed tasks and archived definitions within the selected scope, including ID-less notes. It can be combined with `--all-projects`; task visibility and project scope are independent. Listing follows the project resolution rules above. `--all-projects` is supported by list, archive, and healer, bypasses binding and default, and covers only project-owned records. Reject combining it with `--project`. Discover only immediate `.md` definitions, not nested support. Task notes and plain mobile Markdown are discoverable; explicit non-tasks are excluded. Pending captures expose exact path/hash, `id: null`, and completion false when absent.
 
-ID-less adoption requires a containing registered project. For a pending legacy unassigned note, ask the user to move it into a project first; do not guess a prefix or silently move it. Already identified legacy records remain operable in place.
+`adopt` supplies stable identity to an existing immediate mobile definition without moving it or altering its body. Its path must be within a project's `tasks/` or `archive/`, not inside a support folder. Preserve existing frontmatter and comments; add only missing task identity/completion fields. Unknown metadata, including `status`, is opaque. Only `done` controls completion; adoption supplies `done: false` when it is missing and preserves an existing boolean. Malformed identity or invalid declared `done` is an error. Repeating adoption of an already identified valid task is safe with its current hash.
 
-Unscoped ID operations, including `nock`, search active tasks, project archives, and legacy unassigned records by exact stable ID. A supplied project constrains lookup to that project's active and archived tasks. Duplicate detection includes archives; duplicate IDs fail without picking one. No fuzzy title lookup. `nock` loads the task for work. It exposes `id`, `done`, `project`, `path`, `hash`, definition `content`, `project_path` when applicable, `checkpoint_path` or null, and `artifacts` as an array of exact supporting-file paths. It also reads the project brief into `project_content` and the current `resume.md` into `checkpoint_content`. Missing context is null; unsafe, unreadable, or invalid UTF-8 context is diagnosed and returned as null without hiding the task. Human output includes the loaded text and artifact list. Do not load artifact contents automatically.
+ID-less adoption requires a containing registered prefix-bearing project. Do not guess a prefix or silently move the note.
+
+Known task-ID operations, including `nock`, search active and archived project-owned tasks by exact stable ID, ignoring repository bindings and the configured default. An explicit `--project` constrains lookup to that project's active and archived tasks. Route is the exception: `--project` is its required destination, not a source restriction, and its source lookup stays global. Duplicate detection includes archives; duplicate IDs fail without picking one. No fuzzy title lookup. `nock` loads the task for work. It exposes `id`, `done`, `project`, `path`, `hash`, definition `content`, `project_path` when applicable, `checkpoint_path` or null, and `artifacts` as an array of exact supporting-file paths. It also reads the project brief into `project_content` and the current `resume.md` into `checkpoint_content`. Missing context is null; unsafe, unreadable, or invalid UTF-8 context is diagnosed and returned as null without hiding the task. Human output includes the loaded text and artifact list. Do not load artifact contents automatically.
 
 ## Deliberate mutations
 
-- `draw <id> --file <path> --if-match <definition-hash> [destination] [--json]`
-- `checkpoint <id> (--stdin | --file <path>) [--if-match <checkpoint-hash>] [destination] [--json]`
-- `fletch <id> (--file <path> [--name <name>] | --stdin --name <name>) [destination] [--json]`
-- `artifact list <id> [destination] [--json]`
-- `artifact replace <id> <name> (--file <path> | --stdin) --if-match <artifact-hash> [destination] [--json]`
-- `done <id> [--if-match <definition-hash>] [destination] [--json]`
-- `reopen <id> [--if-match <definition-hash>] [destination] [--json]`
+- `draw <id> --file <path> --if-match <definition-hash> [--project <id>] [--json]`
+- `checkpoint <id> (--stdin | --file <path>) [--if-match <checkpoint-hash>] [--project <id>] [--json]`
+- `fletch <id> (--file <path> [--name <name>] | --stdin --name <name>) [--project <id>] [--json]`
+- `artifact list <id> [--project <id>] [--json]`
+- `artifact replace <id> <name> (--file <path> | --stdin) --if-match <artifact-hash> [--project <id>] [--json]`
+- `done <id> [--if-match <definition-hash>] [--project <id>] [--json]`
+- `reopen <id> [--if-match <definition-hash>] [--project <id>] [--json]`
 - `archive [--project <id> | --all-projects] [--json]`
 - `route <id> --project <id> --if-match <definition-hash> [--json]`
 
@@ -126,13 +127,13 @@ Checkpoint and artifact operations resolve support beside the actual definition,
 
 `fletch` adds supporting material such as research, examples, screenshots, or evidence. It copies bytes without moving the source and fails on an existing destination. Replacement remains explicit and hash-guarded through `artifact replace`. Support binary data and stdin text. Use safe single filenames, rejecting absolute paths, traversal, nested paths, and symlink escapes. Reserve `resume.md` exclusively for checkpoint commands. Artifact listing returns an array of `{ name, path, hash }`; checkpoint remains discoverable via `nock`.
 
-Done sets `done: true` and moves a project definition and its optional `<id>/` support folder from `tasks/` into the sibling `archive/`. Reopen restores both to `tasks/` and sets `done: false`. Preserve the filename and all definition content other than the completion field, and preserve support contents. Repeating the desired completion state is safe. Honor a supplied hash and re-read even when no hash was supplied. Never change the definition's request or checkpoint as a side effect. Identified legacy unassigned records are completed or reopened in place; there is no unassigned archive.
+Done sets `done: true` and moves a project definition and its optional `<id>/` support folder from `tasks/` into the sibling `archive/`. Reopen restores both to `tasks/` and sets `done: false`. Preserve the filename and all definition content other than the completion field, and preserve support contents. Repeating the desired completion state is safe. Honor a supplied hash and re-read even when no hash was supplied. Never change the definition's request or checkpoint as a side effect.
 
-Route requires an existing prefix-bearing destination project and preserves ID, prefix, filename, definition bytes, and support bytes. A task's prefix identifies its allocating project, not necessarily its current folder. Routing legacy unassigned tasks into projects is supported, but no new route targets unassigned storage. Archived tasks route into the destination project's `archive/`, retaining their archived location. Keep legacy route journal path validation for recovery. Never edit the repo marker. Preflight collisions, preserve retries, and retain enough evidence to recover interruptions without losing the only copy. This is a local filesystem operation, not a synchronization service.
+Route requires an existing prefix-bearing destination project and preserves ID, prefix, filename, definition bytes, and support bytes. A task's prefix identifies its allocating project, not necessarily its current folder. Archived tasks route into the destination project's `archive/`, retaining their archived location. Validate project-owned journal paths during recovery. Never edit the repo marker. Preflight collisions, preserve retries, and retain enough evidence to recover interruptions without losing the only copy. This is a local filesystem operation, not a synchronization service.
 
 ## Recurring archive sweep and recovery
 
-`shortbow archive [--project <id> | --all-projects] [--json]` scans active project `tasks/` for notes with boolean `done: true`. Without an explicit scope, resolve the repository project, then the configured default. `--all-projects` sweeps all projects and excludes legacy unassigned records. Reject `--unassigned` and `--general`, and reject combining project and all-project scopes.
+`shortbow archive [--project <id> | --all-projects] [--json]` scans active project `tasks/` for notes with boolean `done: true`. Without an explicit scope, resolve the repository project, then the configured default. `--all-projects` sweeps all projects. Reject combining project and all-project scopes.
 
 Include ID-less phone/mobile notes. Move definitions and any identified support folders into that project's `archive/` without adopting notes, allocating IDs, or rewriting their contents. The boolean `done` property, exposed as an Obsidian property checkbox, is authoritative. Body checkboxes and opaque `status` metadata do not control completion. Do not coerce invalid declared completion values.
 

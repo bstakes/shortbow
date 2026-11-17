@@ -59,25 +59,25 @@ differs.
 The capture prompt accepts:
 
 ```text
-/capture [--general | --project <id>] [--] <thought>
+/capture [--project <id>] [--] <thought>
 ```
 
-`--general` always routes to the General inbox at `Work/Unassigned/`.
-`--project <id>` always selects that valid project ID. Both bypass repository
-lookup, apply only to the current invocation, and leave the working directory,
-marker, and active task unchanged. Explicit routing still works when a repo
-marker is malformed.
+Explicit `--project <id>` bypasses repository lookup for one invocation.
+Otherwise use the current Git root's binding, then configured `default_project`.
+Missing bindings may fall back; present invalid or broken bindings fail.
+Invalid, repeated, or conflicting options fail without saving elsewhere.
+Validate project existence uniformly. Capture requires a registered
+prefix-bearing project and never creates a project implicitly. Configure an
+ordinary existing default project if capture should work without a binding.
+`--` terminates option parsing; everything after the thought starts is data.
 
-Without an override, capture uses the current repo's `.shortbow.json`; without
-a valid marker, it saves in General. Report a malformed marker alongside the
-preserved capture. Missing option values, contradictory routing options, or
-invalid project IDs preserve the full raw input in General with a routing
-issue; never fall back silently to the repo project. `--` terminates option
-parsing so the remainder can contain literal flag text.
-
-Keep `/work` and `/checkpoint` behavior unchanged. General is a capture route,
-not a new `/work` option, and an elsewhere-directed capture does not replace
-the task that `/checkpoint` will save.
+An override leaves the marker, working directory, and active task unchanged.
+Known task IDs resolve globally across active and archived project-owned
+records unless an explicit project restricts lookup. Route requires a project
+destination and keeps global source lookup. Duplicate IDs fail. Only list,
+archive, and healer support `--all-projects`; list's visibility `--all` is
+separate. Healer repairs the current project unless broad repair is explicitly
+requested with `--all-projects`, retaining global prefix safety checks.
 
 Preserve unrelated commands. If an existing command has user modifications,
 merge compatible changes or install the new template under a clear available
@@ -97,9 +97,8 @@ If an existing AGENTS.override.md takes precedence, use
 the effective file rather than creating an ignored AGENTS.md. Substitute
 the actual configuration path when the agent directory is customized.
 
-Deliberate requests such as “capture this in general” and “capture this for
-bar” use the same explicit routing semantics. Merely mentioning a project in
-the content does not reroute a capture.
+A deliberate request such as "capture this for bar" selects that project.
+Merely mentioning a project in the content does not reroute a capture.
 
 If the user requests commands-only operation, omit this step.
 
@@ -152,12 +151,8 @@ For frequently used projects, tell the user the exact folder to select in
 Obsidian Quick Capture: `Work/Projects/<id>/Tasks`.
 
 Create new notes there, optionally using Mobile-capture.md. Use a generated
-note name. Direct project captures do not pass through General.
-
-Also offer an optional **General** capture location targeting
-`Work/Unassigned/`. Keep that existing folder name so no notes need to move.
-Mobile captures follow the selected location; there is no repo-marker lookup
-on mobile.
+note name. Mobile captures go directly to the selected project location;
+there is no repo-marker lookup on mobile.
 
 ## 7. Verify the installed paths
 
@@ -171,7 +166,6 @@ existing project available for the explicit-project check:
 | Invocation | Expected destination or behavior |
 | --- | --- |
 | `/capture A harmless repo sample` | Current repo's project Tasks folder |
-| `/capture --general A harmless General sample` | `Work/Unassigned/` |
 | `/capture --project <other-id> A harmless other-project sample` | The specified project's Tasks folder |
 | `/capture Another harmless repo sample` | Original repo's project Tasks folder again |
 | `/work` | Original repo's project; captures elsewhere have not changed its default |

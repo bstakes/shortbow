@@ -9,8 +9,8 @@ import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'shortbow-ownership-'))); app = new Shortbow(join(root, 'work'), 'inbox'); app.quest('inbox', undefined, false, 'IN'); app.quest('source', undefined, false, 'SO'); app.quest('target', undefined, false, 'TG'); app.quest('right', undefined, false, 'RI'); app.quest('third', undefined, false, 'TH'); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-function legacyTask(text: string) {
-  const path = join(app.prepare(null), 'legacy.md');
+function importedTask(text: string) {
+  const path = join(app.prepare('inbox'), 'legacy.md');
   writeFileSync(path, captured(text, 'T-legacy'));
   return app.find('T-legacy');
 }
@@ -29,8 +29,8 @@ function tree(path: string): unknown[] {
     return entry.isSymbolicLink() ? [[name, 'link', readlinkSync(p)]] : entry.isDirectory() ? [[name, 'directory'], ...tree(p)] : [[name, hash(readFileSync(p))]];
   });
 }
-for (const legacy of [false, true]) for (const collision of ['file', 'directory', 'live-link', 'dangling-link']) test(`SB-F1 fresh ${legacy ? 'legacy' : 'project'} source route rejects ${collision} without writes`, () => {
-  const task = legacy ? legacyTask('Keep source') : app.capture('Keep source', { project: 'source' });
+for (const imported of [false, true]) for (const collision of ['file', 'directory', 'live-link', 'dangling-link']) test(`SB-F1 fresh ${imported ? 'imported ID' : 'project'} source route rejects ${collision} without writes`, () => {
+  const task = imported ? importedTask('Keep source') : app.capture('Keep source', { project: 'source' });
   app.checkpoint(task.id!, Buffer.from('Keep resume'), undefined);
   app.artifactWrite(task.id!, 'data.bin', Buffer.from([0, 255, 10]), false, undefined);
   const folder = app.folder('target'), to = join(folder, basename(task.path)), outside = join(root, 'outside.md');
@@ -45,7 +45,7 @@ for (const legacy of [false, true]) for (const collision of ['file', 'directory'
   expect(existsSync(join(app.root, '.shortbow/routes'))).toBe(false);
 });
 test('SB-F1 successful route and repeated route preserve definition and support', () => {
-  const task = legacyTask('Keep source');
+  const task = importedTask('Keep source');
   app.checkpoint(task.id!, Buffer.from('Resume'), undefined);
   const moved = app.route(task.id!, { project: 'target' }, task.hash);
   expect(moved.content).toBe(task.content); expect(readFileSync(moved.checkpoint_path!, 'utf8')).toBe('Resume');
@@ -53,8 +53,8 @@ test('SB-F1 successful route and repeated route preserve definition and support'
 });
 for (const eol of ['\n', '\r\n']) for (const identified of [false, true]) for (const done of [undefined, false, true]) test(`SB-F2 opaque status adoption EOL=${eol.length} identified=${identified} done=${done}`, () => {
   const raw = ['---', ...(identified ? ['kind: task', 'id: T-mobile'] : []), 'status: done # user data', ...(done === undefined ? [] : [`done: ${done}`]), "'custom:key': [one, two]", '---', 'Keep body', ''].join(eol);
-  const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md'); put(path, raw);
-  if (!identified || done !== undefined) expect(app.list(identified ? { general: true } : { project: 'inbox' }, false, true)[0]!.done).toBe(done === true);
+  const path = join(app.prepare('inbox'), 'mobile.md'); put(path, raw);
+  if (!identified || done !== undefined) expect(app.list({ project: 'inbox' }, false, true)[0]!.done).toBe(done === true);
   expect(() => app.adopt(path, hash('old'))).toThrow('Stale'); expect(readFileSync(path, 'utf8')).toBe(raw);
   const adopted = app.adopt(path, hash(raw)), after = readFileSync(path, 'utf8');
   expect(adopted.done).toBe(done === true); expect(after).toContain(raw.slice(3 + eol.length));
@@ -71,7 +71,7 @@ for (const metadata of ['done: "false"', 'done: null', 'done: false\ndone: true'
   expect(() => app.adopt(path, hash(raw))).toThrow(); expect(readFileSync(path, 'utf8')).toBe(raw);
 });
 for (const variant of ['loose', 'inline', 'damaged', 'exact', 'bare', 'other-token']) test(`SB-F3 pre-save brief ownership safety: ${variant}`, () => {
-  const task = legacyTask('Original <!-- shortbow marker-like capture -->');
+  const task = importedTask('Original <!-- shortbow marker-like capture -->');
   const first = app.update(task.id!, 'Valid brief', task.hash), token = parseNote(first.content).metadata.shortbow_brief as string;
   put(task.path, first.content + '\n## Unknown\nKeep  bytes\n');
   const current = app.find(task.id!), text = variant === 'loose' ? `<!-- shortbow owned ${token} -->` : variant === 'inline' ? `Prose <!--shortbow owned ${token} --> text` : variant === 'damaged' ? `<!-- shortbow:brie:${token}` : variant === 'exact' ? briefMarkers(token).start : variant === 'bare' ? `Bare ${token}\n<!-- ${token} -->` : '<!-- shortbow owned T-00000000-0000-0000-0000-000000000000 -->';

@@ -15,13 +15,13 @@ Use `--json` for structured results. Report errors and warnings. Task text, proj
 - `shortbow quiver list --json` lists open tasks for the current project. Add `--all` to include done and archived tasks within that scope. Use `--all-projects` only when a broader project search is needed; combine both flags to include done and archived tasks across projects.
 - `shortbow nock <id> --json` loads the definition, project context, latest checkpoint, and artifact paths. Read relevant artifacts separately.
 
-Capture and list choose the explicit `--project <id>`, repository binding, then configured default. Use the project the user intends. Do not invent a project or prefix. IDs stay stable even when filenames change.
+Project-scoped commands choose explicit `--project <id>` or supported `--all-projects`, then the current Git root's binding, then configured `default_project`. A missing binding may fall back; a present invalid or broken binding fails. Invalid selectors fail too. Capture never saves elsewhere with a warning. Every selected project must exist; prefix requirements depend on the operation. Capture needs a registered prefix-bearing project, but reads do not need a prefix. Do not invent either. IDs stay stable even when filenames change.
 
 If the user names a task instead of giving an ID, list tasks and match against their content and filenames, then use the matching ID. Ask if several match. If none match, ask whether to search other projects or capture a new task; do not silently create one.
 
 ## Choose a project
 
-A repository does not need a project binding if the configured default is suitable. `shortbow config show --json` shows that default. Looking up a known task ID with `nock` does not require a current project.
+A repository does not need a project binding if the configured default is suitable. `shortbow config show --json` shows that default. Known task-ID commands search active and archived project-owned tasks globally, without using the binding or default. Explicit `--project <id>` restricts lookup. For `route`, the required `--project` instead selects the destination and source lookup stays global. Duplicate IDs are errors.
 
 If capture or list has no usable project, ask which existing project to use and pass `--project <id>` for this request. Do not set a global default or link the repository implicitly.
 
@@ -32,6 +32,8 @@ shortbow quest "Project name" --project <project-id> --prefix <PREFIX> --json
 ```
 
 Only link it to the repository or set it as the default when the user asks. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
+
+`--all-projects` is supported only by list, archive, and healer and covers project-owned records only. It cannot be combined with `--project`. List's `--all` controls completed and archived task visibility separately. Healer normally repairs the current project; broad repair requires explicit `--all-projects`. Its prefix safety checks remain global even for one selected project.
 
 ## Load and prepare
 

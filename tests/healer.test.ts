@@ -30,22 +30,23 @@ test('healer repairs old project folders, preserves exact content, and is idempo
   put(folder('old', 'tasks/mobile.md'), task);
   const artifact = Buffer.from([0, 255, 128]);
   put(folder('old', 'tasks/T-OLD00001/evidence.bin'), artifact);
-  const result = app.healer();
+  const result = app.healer({ project: 'old' });
   expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive')], issues: [] }]);
   expect(readFileSync(brief('old'))).toEqual(content);
   expect(readFileSync(folder('old', 'tasks/mobile.md'))).toEqual(task);
   expect(readFileSync(folder('old', 'tasks/T-OLD00001/evidence.bin'))).toEqual(artifact);
   expect(readdirSync(folder('old', 'archive'))).toEqual([]);
-  expect(app.healer()[0]).toMatchObject({ created: [], issues: [] });
+  expect(app.healer({ project: 'old' })[0]).toMatchObject({ created: [], issues: [] });
 });
 
-test('healer defaults to all projects and explicit selection ignores defaults and repo markers', () => {
+test('broad healer repairs require all-projects and explicit selection bypasses automatic scope', () => {
   project('one', 'ON'); project('two', 'TW');
   put(join(root, '.shortbow.json'), '{"version":1,"project":"nonexistent"}');
   const selected = app.healer({ project: 'two' });
   expect(selected[0]!.created).toEqual([folder('two', 'tasks'), folder('two', 'archive')]);
   expect(existsSync(folder('one', 'tasks'))).toBe(false);
-  expect(app.healer().map(report => report.project)).toEqual(['one', 'two']);
+  expect(() => app.healer()).toThrow();
+  expect(app.healer({}, true).map(report => report.project)).toEqual(['one', 'two']);
   expect(existsSync(folder('one', 'archive'))).toBe(true);
 });
 
@@ -57,7 +58,7 @@ test('healer reports missing and ambiguous briefs without inventing metadata, bu
   put(brief('mismatch'), '---\nproject: different\nprefix: MM\n---\n');
   put(brief('malformed'), '---\nprefix: [\n---\n');
   put(brief('bom'), '\ufeff---\nprefix: BOM\n---\nLeave untouched');
-  const reports = app.healer();
+  const reports = app.healer({}, true);
   expect(reports.find(report => report.project === 'good')!.issues).toEqual([]);
   for (const id of ['missing', 'prefixless', 'invalid', 'mismatch', 'malformed', 'bom']) {
     const report = reports.find(report => report.project === id)!;
@@ -86,7 +87,8 @@ test('unsafe task storage does not hide a readable duplicate project prefix', ()
 });
 
 test('healer help needs no configuration and empty storage remains absent', () => {
-  expect(run([]).stdout.toString()).toContain('No projects to heal.');
+  expect(run([]).exitCode).not.toBe(0);
+  expect(run(['--all-projects']).stdout.toString()).toContain('No projects to heal.');
   expect(existsSync(work)).toBe(false);
   rmSync(join(root, 'config'), { recursive: true });
   const help = run(['--help']);
@@ -100,7 +102,7 @@ test('healer never follows a linked project brief', () => {
   put(outside, '---\nprefix: OUT\n---\nPrivate');
   mkdirSync(join(work, 'projects/linked'), { recursive: true });
   symlinkSync(outside, brief('linked'));
-  expect(app.healer()[0]!.issues.join(' ')).toContain('Symlink');
+  expect(app.healer({}, true)[0]!.issues.join(' ')).toContain('Symlink');
   expect(existsSync(folder('linked', 'tasks'))).toBe(false);
   expect(readFileSync(outside, 'utf8')).toBe('---\nprefix: OUT\n---\nPrivate');
 });
@@ -109,7 +111,7 @@ test('healer respects permanent ownership and does not rebuild identity reservat
   project('one', 'ON');
   put(join(work, '.shortbow/prefixes/ON'), 'deleted-project');
   put(join(work, '.shortbow/task-ids/T-ON00099'), '');
-  expect(app.healer()[0]!.issues.join(' ')).toContain('claimed by another project');
+  expect(app.healer({ project: 'one' })[0]!.issues.join(' ')).toContain('claimed by another project');
   expect(readFileSync(join(work, '.shortbow/prefixes/ON'), 'utf8')).toBe('deleted-project');
   expect(existsSync(join(work, '.shortbow/task-ids/T-ON00099'))).toBe(true);
   expect(existsSync(folder('one', 'archive'))).toBe(false);
@@ -120,7 +122,7 @@ test('healer refuses files and symlinks at directory destinations before creatin
   put(folder('file', 'archive'), 'Not a directory');
   const outside = join(root, 'outside'); mkdirSync(outside);
   symlinkSync(outside, folder('link', 'archive'));
-  for (const report of app.healer()) {
+  for (const report of app.healer({}, true)) {
     expect(report.issues.length).toBeGreaterThan(0);
     expect(report.created).toEqual([]);
     expect(existsSync(folder(report.project, 'tasks'))).toBe(false);
@@ -134,16 +136,17 @@ test('healer reports noncanonical names and unsafe entries instead of silently s
   put(join(work, 'projects/afile'), 'Not a project');
   const outside = join(root, 'outside'); mkdirSync(outside);
   symlinkSync(outside, join(work, 'projects/linked'));
-  const reports = app.healer();
+  const reports = app.healer({}, true);
   expect(reports.map(report => report.project)).toEqual(['Uppercase', 'afile', 'linked']);
   expect(reports.every(report => report.issues.length > 0 && !report.created.length)).toBe(true);
   expect(readdirSync(outside)).toEqual([]);
 });
 
 test('healer does not invent projects or storage when none exist', () => {
-  expect(app.healer()).toEqual([]);
+  expect(() => app.healer()).toThrow();
+  expect(app.healer({}, true)).toEqual([]);
   expect(existsSync(work)).toBe(false);
-  expect(app.healer({ project: 'missing' })[0]!.issues.join(' ')).toContain('Unknown project');
+  expect(() => app.healer({ project: 'missing' })).toThrow('Unknown project');
   expect(existsSync(work)).toBe(false);
 });
 
@@ -154,10 +157,10 @@ test('healer CLI supports JSON, all-project and explicit scope, and nonzero stat
   expect(JSON.parse(result.stdout.toString())[0].created).toHaveLength(2);
   expect(run(['--project', 'one']).stdout.toString()).toContain('one: up to date');
   put(brief('prefixless'), '# User content');
-  result = run(['--json']);
+  result = run(['--all-projects', '--json']);
   expect(result.exitCode).toBe(1);
   expect(JSON.parse(result.stdout.toString()).find((report: { project: string }) => report.project === 'prefixless').issues.length).toBeGreaterThan(0);
-  const human = run([]);
+  const human = run(['--all-projects']);
   expect(human.exitCode).toBe(1);
   expect(human.stdout.toString()).toContain('prefixless: needs attention');
   expect(human.stderr.toString()).toContain('requires a prefix');

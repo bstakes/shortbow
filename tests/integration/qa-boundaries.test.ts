@@ -58,7 +58,7 @@ for (const done of [true, false, undefined]) test(`SB-C2 pending completion ${do
   expect(adopted.content).toContain('custom: keep\n---\nExact body\n');
 });
 test('SB-C2 invalid declared completion is diagnosed', () => {
-  const path = join(app.prepare(null), 'bad.md'); writeFileSync(path, '---\nkind: task\ndone: "true"\n---\nKeep\n');
+  const path = join(app.prepare('inbox'), 'bad.md'); writeFileSync(path, '---\nkind: task\ndone: "true"\n---\nKeep\n');
   const diagnostic = spyOn(console, 'error').mockImplementation(() => {});
-  try { expect(app.list({ general: true })).toEqual([]); expect(diagnostic).toHaveBeenCalled(); } finally { diagnostic.mockRestore(); }
+  try { expect(app.list({ project: 'inbox' })).toEqual([]); expect(diagnostic).toHaveBeenCalled(); } finally { diagnostic.mockRestore(); }
 });

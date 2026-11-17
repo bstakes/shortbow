@@ -93,11 +93,8 @@ test('list visibility is independent of project scope and reads archives only wi
   expect(paths([])).toEqual(absolute(0));
   expect(paths(['--all'])).toEqual(absolute(0, 1, 2, 3));
   expect(paths(['--project', 'two', '--all'])).toEqual(absolute(4, 5));
-  expect(paths(['--all-projects'])).toEqual(absolute(0, 4, 6));
-  expect(paths(['--all-projects', '--all'])).toEqual(absolute(0, 1, 2, 3, 4, 5, 6, 7));
-  expect(paths(['--unassigned'])).toEqual(absolute(6));
-  expect(paths(['--unassigned', '--all'])).toEqual(absolute(6, 7));
-  expect(paths(['--general', '--all'])).toEqual(absolute(6, 7));
+  expect(paths(['--all-projects'])).toEqual(absolute(0, 4));
+  expect(paths(['--all-projects', '--all'])).toEqual(absolute(0, 1, 2, 3, 4, 5));
   expect(json<Task[]>(['list', '--all'])).toEqual(json<Task[]>(['quiver', 'list', '--all']));
   const human = run(['quiver', 'list', '--all']);
   expect(human.code).toBe(0);
@@ -106,8 +103,10 @@ test('list visibility is independent of project scope and reads archives only wi
 });
 
 test('list --all respects repository scope without creating a missing archive', () => {
-  const git = Bun.spawnSync(['git', 'init', '-q', root], { env });
-  expect(git.exitCode).toBe(0);
+  put(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  put(join(root, '.git/config'), '[core]\nrepositoryformatversion = 0\nbare = false\n');
+  mkdirSync(join(root, '.git/objects'), { recursive: true });
+  mkdirSync(join(root, '.git/refs/heads'), { recursive: true });
   put(join(root, '.shortbow.json'), JSON.stringify({ version: 1, project: 'two' }));
   const note = join(work, 'projects/two/tasks/done.md');
   put(note, '---\ndone: true\n---\nLinked project');
@@ -256,7 +255,10 @@ test('all-project archive excludes legacy unassigned records', () => {
   put(legacy, raw);
   expect(json<Task[]>(['archive', '--all-projects'])).toEqual([]);
   expect(text(legacy)).toBe(raw);
-  expect(json(['done', 'T-legacy']).path).toBe(legacy);
+  const missing = run(['done', 'T-legacy']);
+  expect(missing.code).not.toBe(0);
+  expect(missing.stdout).toBe('');
+  expect(text(legacy)).toBe(raw);
 });
 
 test('unsafe archives in unrelated projects do not block global task operations', () => {

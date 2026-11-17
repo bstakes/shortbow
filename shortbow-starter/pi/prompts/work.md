@@ -9,10 +9,11 @@ path. Read WORKFLOW.md there and follow it for this session.
 Work request:
 $ARGUMENTS
 
-Resolve the project using the workflow's repository selection rules.
-An optional leading --project <id> overrides the current repo's marker.
-Resolve and validate that override before reading repository metadata.
---general is a capture-only option; ask for a project before tracked work.
+For project-scoped work, resolve explicit --project <id>, then the current
+Git root's binding, then configured default_project. Explicit selection
+bypasses binding and default. Missing bindings may fall back; present invalid
+or broken bindings fail. The selected project must exist. Known task IDs use
+global project-owned lookup unless explicit --project restricts it.
 Do not infer the project from old conversation context or search above
 the current Git checkout/worktree root.
 
@@ -37,8 +38,9 @@ Claim it for this run only when conflicting ownership is resolved.
 Read the current brief, checkpoint, relevant changes, and necessary linked
 context. Verify the actual repository and worktree before changing code.
 A project override is not permission to edit an unrelated checkout.
-A task ID must belong to the selected project unless a different project
-was explicitly requested.
+An explicit project restricts task-ID lookup. Without one, use the task's
+owning project, regardless of the local binding or configured default.
+Duplicate IDs fail rather than selecting one.
 
 Reconcile changed requirements with older checkpoints and preserve
 existing uncommitted work. Record the active task's ID, project, and file
