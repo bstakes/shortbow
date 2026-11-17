@@ -310,10 +310,10 @@ export class Shortbow {
   private identityTasks(project: string | null, excludedPath?: string, targetId?: string) {
     return [false, ...(project === null ? [] : [true])].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
   }
-  list(scope: Scope, allProjects = false) {
-    if (!allProjects) return this.listProject(this.readScope(scope));
-    if (scope.general || scope.unassigned || scope.project !== undefined) fail('--all-projects conflicts with --unassigned, --general and --project', 2);
-    return [null, ...this.projects().sort()].flatMap(project => this.listProject(project));
+  list(scope: Scope, allProjects = false, all = false) {
+    if (allProjects && (scope.general || scope.unassigned || scope.project !== undefined)) fail('--all-projects conflicts with --unassigned, --general and --project', 2);
+    const projects = allProjects ? [null, ...this.projects().sort()] : [this.readScope(scope)];
+    return projects.flatMap(project => all ? this.identityTasks(project) : this.listProject(project).filter(task => !task.done));
   }
   projects() {
     const path = safePath(this.root, join(this.root, 'projects'));

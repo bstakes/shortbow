@@ -84,7 +84,7 @@ Commands:
 - `quiver add [--project <id>] [--json] <text>`
 - `quiver add [destination] [--json] --stdin`
 - `quiver add [destination] [--json] --file <path>`
-- `quiver list [--unassigned | --project <id> | --all-projects] [--json]`
+- `quiver list [--unassigned | --project <id> | --all-projects] [--all] [--json]`
 - `nock <id> [destination] [--json]`
 - `adopt <definition-path> --if-match <hash> [--json]`
 
@@ -96,7 +96,7 @@ Capture routing is explicit project, then current repository marker, then config
 
 A malformed marker, missing routing value, invalid project ID, or repeated project option may fall back once to a valid configured default with a warning naming the actual destination. If no usable default exists, fail without success output or an unassigned write. Unknown or prefixless destination projects require explicit setup, not implicit creation. Missing thought is a usage error; an unusable work root or failed save is operational failure. Other commands reject invalid scopes rather than falling back. New captures store only thought and essential identity/completion metadata, without an empty planning form.
 
-`quiver list` and `nock` never adopt or write, and reads never trigger archive processing. Project listings discover `tasks/` only, excluding `archive/`. Listing resolves explicit project, repository marker, then configured default. `--all-projects` bypasses both marker and default, discovering all projects and legacy unassigned records. Reject narrower scopes combined with it. `--unassigned` explicitly scopes legacy records; `--general` is a deprecated alias, not a project or new-write destination. Reject either flag on capture and route. Discover only immediate `.md` definitions, not nested support. Task notes and plain mobile Markdown are discoverable; explicit non-tasks are excluded. Pending captures expose exact path/hash, `id: null`, and completion false when absent.
+`quiver list` and `nock` never adopt or write, and reads never trigger archive processing. By default, listings discover open tasks in `tasks/` only, excluding completed tasks and `archive/`. `--all` includes completed tasks and archived definitions within the selected scope, including ID-less notes. It can be combined with `--all-projects`; task visibility and project scope are independent. Listing resolves explicit project, repository marker, then configured default. `--all-projects` bypasses both marker and default, discovering all projects and legacy unassigned records. Reject narrower scopes combined with it. `--unassigned` explicitly scopes legacy records; `--general` is a deprecated alias, not a project or new-write destination. Reject either flag on capture and route. Discover only immediate `.md` definitions, not nested support. Task notes and plain mobile Markdown are discoverable; explicit non-tasks are excluded. Pending captures expose exact path/hash, `id: null`, and completion false when absent.
 
 `adopt` supplies stable identity to an existing immediate mobile definition without moving it or altering its body. Its path must be within a supported destination, not inside a support folder. Preserve existing frontmatter and comments; add only missing task identity/completion fields. Unknown metadata, including `status`, is opaque. Only `done` controls completion; adoption supplies `done: false` when it is missing and preserves an existing boolean. Malformed identity or invalid declared `done` is an error. Repeating adoption of an already identified valid task is safe with its current hash.
 

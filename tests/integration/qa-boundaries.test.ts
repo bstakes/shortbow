@@ -51,7 +51,8 @@ for (const done of [true, false, undefined]) test(`SB-C2 pending completion ${do
   const path = join(app.prepare('inbox'), 'mobile.md');
   const raw = `---\nkind: task\n${done === undefined ? '' : `done: ${done}\n`}custom: keep\n---\nExact body\n`;
   writeFileSync(path, raw);
-  expect(app.list({ project: 'inbox' })[0]!.done).toBe(done ?? false);
+  expect(app.list({ project: 'inbox' }, false, true)[0]!.done).toBe(done ?? false);
+  expect(app.list({ project: 'inbox' })).toHaveLength(done ? 0 : 1);
   expect(readFileSync(path, 'utf8')).toBe(raw);
   const adopted = app.adopt(path, hash(raw)); expect(adopted.done).toBe(done ?? false);
   expect(adopted.content).toContain('custom: keep\n---\nExact body\n');

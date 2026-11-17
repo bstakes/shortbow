@@ -54,7 +54,7 @@ test('SB-F1 successful route and repeated route preserve definition and support'
 for (const eol of ['\n', '\r\n']) for (const identified of [false, true]) for (const done of [undefined, false, true]) test(`SB-F2 opaque status adoption EOL=${eol.length} identified=${identified} done=${done}`, () => {
   const raw = ['---', ...(identified ? ['kind: task', 'id: T-mobile'] : []), 'status: done # user data', ...(done === undefined ? [] : [`done: ${done}`]), "'custom:key': [one, two]", '---', 'Keep body', ''].join(eol);
   const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md'); put(path, raw);
-  if (!identified || done !== undefined) expect(app.list(identified ? { general: true } : { project: 'inbox' })[0]!.done).toBe(done === true);
+  if (!identified || done !== undefined) expect(app.list(identified ? { general: true } : { project: 'inbox' }, false, true)[0]!.done).toBe(done === true);
   expect(() => app.adopt(path, hash('old'))).toThrow('Stale'); expect(readFileSync(path, 'utf8')).toBe(raw);
   const adopted = app.adopt(path, hash(raw)), after = readFileSync(path, 'utf8');
   expect(adopted.done).toBe(done === true); expect(after).toContain(raw.slice(3 + eol.length));

@@ -133,7 +133,7 @@ Run `shortbow --help` for usage, commands, and options. Command and group forms 
 
 Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. `quiver add` and `capture` print `<id> <path>` so the task ID stays visible even with a custom filename. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
 
-- `quiver list` uses an explicit project, the repository marker, or configured default, in that order. Project listings show `tasks/` only, not `archive/`. `--all-projects` includes every project's active tasks and legacy unassigned records.
+- `quiver list` shows open tasks using an explicit project, the repository marker, or configured default, in that order. Add `--all` to include completed tasks and archived definitions within that scope. `--all-projects` expands the scope to every project and legacy unassigned records, but still shows only open tasks unless combined with `--all`.
 - `archive` sweeps completed notes from project `tasks/` into sibling `archive/` directories.
 - `quest "Project Name"` bootstraps a project from the project brief template.
 - `healer` repairs missing project directories and reports problems requiring a decision.
@@ -153,7 +153,7 @@ bun run shortbow -- quiver add [--project foo] --json "A thought"
 bun run shortbow -- quiver add [--project foo] --stdin --json < thought.md
 bun run shortbow -- quiver add [--project foo] --file thought.md --json
 bun run shortbow -- quiver add --json -- --literal-flag text
-bun run shortbow -- quiver list [--unassigned | --project foo | --all-projects] --json
+bun run shortbow -- quiver list [--unassigned | --project foo | --all-projects] [--all] --json
 bun run shortbow -- nock T-ID [--unassigned | --project foo] --json
 bun run shortbow -- adopt /absolute/path/to/work/projects/foo/tasks/mobile.md --if-match HASH --json
 bun run shortbow -- draw T-ID --file brief.md --if-match HASH [--project foo] --json

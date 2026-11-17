@@ -64,6 +64,7 @@ test('done archives definition and exact support bytes, nock still reads them, r
   expect(loaded.checkpoint_content).toBe('Resume here\n');
   expect(loaded.artifacts).toEqual([join(archive, task.id, 'evidence.bin')]);
   expect(json<Task[]>(['quiver', 'list'])).toEqual([]);
+  expect(json<Task[]>(['quiver', 'list', '--all'])).toEqual([completed]);
   expect(json(['done', task.id, '--if-match', completed.hash]).path).toBe(completed.path);
   const reopened = json(['reopen', task.id, '--if-match', completed.hash]);
   expect(reopened.path).toBe(task.path);
@@ -72,6 +73,65 @@ test('done archives definition and exact support bytes, nock still reads them, r
   expect(text(join(dirname(task.path), task.id, 'resume.md'))).toBe('Resume here\n');
   expect(readFileSync(join(dirname(task.path), task.id, 'evidence.bin'))).toEqual(binary);
   expect(existsSync(completed.path)).toBe(false);
+});
+
+
+test('list visibility is independent of project scope and reads archives only with --all', () => {
+  const paths = (args: string[]) => json<Task[]>(['quiver', 'list', ...args]).map(task => task.path).sort();
+  const fixtures = [
+    ['projects/one/tasks/open.md', 'Open'],
+    ['projects/one/tasks/done.md', '---\ndone: true\n---\nDone'],
+    ['projects/one/archive/archived.md', '---\ndone: true\n---\nArchived'],
+    ['projects/one/archive/open.md', 'Open but archived'],
+    ['projects/two/tasks/open.md', 'Other project'],
+    ['projects/two/archive/done.md', '---\ndone: true\n---\nOther archive'],
+    ['unassigned/open.md', 'Legacy open'],
+    ['unassigned/done.md', '---\ndone: true\n---\nLegacy done'],
+  ] as const;
+  for (const [path, content] of fixtures) put(join(work, path), content);
+  const absolute = (...indexes: number[]) => indexes.map(i => join(work, fixtures[i]![0])).sort();
+  expect(paths([])).toEqual(absolute(0));
+  expect(paths(['--all'])).toEqual(absolute(0, 1, 2, 3));
+  expect(paths(['--project', 'two', '--all'])).toEqual(absolute(4, 5));
+  expect(paths(['--all-projects'])).toEqual(absolute(0, 4, 6));
+  expect(paths(['--all-projects', '--all'])).toEqual(absolute(0, 1, 2, 3, 4, 5, 6, 7));
+  expect(paths(['--unassigned'])).toEqual(absolute(6));
+  expect(paths(['--unassigned', '--all'])).toEqual(absolute(6, 7));
+  expect(paths(['--general', '--all'])).toEqual(absolute(6, 7));
+  expect(json<Task[]>(['list', '--all'])).toEqual(json<Task[]>(['quiver', 'list', '--all']));
+  const human = run(['quiver', 'list', '--all']);
+  expect(human.code).toBe(0);
+  expect(human.stdout).toContain(join(work, fixtures[2][0]));
+  for (const [path, content] of fixtures) expect(text(join(work, path))).toBe(content);
+});
+
+test('list --all respects repository scope without creating a missing archive', () => {
+  const git = Bun.spawnSync(['git', 'init', '-q', root], { env });
+  expect(git.exitCode).toBe(0);
+  put(join(root, '.shortbow.json'), JSON.stringify({ version: 1, project: 'two' }));
+  const note = join(work, 'projects/two/tasks/done.md');
+  put(note, '---\ndone: true\n---\nLinked project');
+  put(join(work, 'projects/one/tasks/other.md'), 'Default project');
+  rmSync(join(work, 'projects/two/archive'), { recursive: true });
+  expect(json<Task[]>(['quiver', 'list'])).toEqual([]);
+  expect(json<Task[]>(['quiver', 'list', '--all']).map(task => task.path)).toEqual([note]);
+  expect(existsSync(join(work, 'projects/two/archive'))).toBe(false);
+});
+
+test('--all is a list-only visibility flag and preserves scope validation', () => {
+  for (const args of [
+    ['quiver', 'list', '--all', '--all'],
+    ['quiver', 'list', '--all', '--all-projects', '--project', 'one'],
+    ['quiver', 'list', '--all', '--all-projects', '--unassigned'],
+    ['archive', '--all'],
+    ['nock', 'T-ON00001', '--all'],
+    ['quiver', 'add', '--all', 'Not a list'],
+  ]) {
+    const result = run([...args, '--json']);
+    expect(result.code).toBe(2);
+    expect(result.stdout).toBe('');
+  }
+  expect(json(['quiver', 'add', '--json', 'Literal', '--all']).content).toContain('Literal --all');
 });
 
 test('archive sweeps phone-completed and ID-less notes without adopting or rewriting them', () => {

@@ -78,7 +78,7 @@ for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for 
     const path = join(app.prepare(identified ? null : 'inbox'), 'mobile.md');
     const raw = ['---', '# Keep comment', ...(identified ? ['kind: task', 'id: T-mobile'] : []), `done: ${spelling} # completion`, "'custom:key': { keep: [a, b] } # unknown", '---', 'Keep body', ''].join(eol);
     writeFileSync(path, raw);
-    expect(app.list(identified ? { general: true } : { project: 'inbox' })[0]!.done).toBe(spelling.toLowerCase() === 'true');
+    expect(app.list(identified ? { general: true } : { project: 'inbox' }, false, true)[0]!.done).toBe(spelling.toLowerCase() === 'true');
     const adopted = app.adopt(path, hash(raw));
     const after = readFileSync(path, 'utf8');
     if (identified) expect(after).toBe(raw);

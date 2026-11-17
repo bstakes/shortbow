@@ -20,7 +20,7 @@ Commands:
                                         Repair project folders, reporting unresolved issues
   quiver add [--filename <name>] [<text> | --stdin | --file <path>]
                                         Capture a task
-  quiver list [--all-projects]           List tasks
+  quiver list [--all] [--all-projects]   List open tasks, or all with --all
   nock <id>                             Load a task and its context
   adopt <path> --if-match <hash>         Adopt a Markdown task
   draw <id> --file <path> --if-match <hash>
@@ -48,6 +48,7 @@ Options:
   --prefix <PREFIX>       Required project ID prefix, uppercase letters only
   --default-project <id> Set the configured default project
   --all-projects          List all projects and legacy unassigned records
+  --all                   Include done and archived tasks when listing
   --stdin                 Read input from stdin
   --file <path>           Read input from a file
   --filename <name>       Set a task filename, with optional .md extension
@@ -64,10 +65,10 @@ everything after that argument is captured as text, including flags.
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
 
-export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean }
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'help', 'general', 'unassigned', 'stdin', 'replace', 'link', 'all-projects']);
+  const flags = new Set(['json', 'help', 'general', 'unassigned', 'stdin', 'replace', 'link', 'all-projects', 'all']);
   const valued = new Set(['project', 'prefix', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -116,7 +117,7 @@ async function main() {
     'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
     'project link': ['json', 'replace'],
     quest: ['json', 'project', 'prefix', 'link'],
-    'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects'], nock: scoped,
+    'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects', 'all'], nock: scoped,
     adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
     fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
@@ -147,7 +148,7 @@ async function main() {
     if (key === 'quiver add') text = input(o, p) as string;
     const app = new Shortbow();
     if (key === 'quiver add') result = app.capture(text!, o);
-    else if (key === 'quiver list') result = app.list(o, !!o['all-projects']);
+    else if (key === 'quiver list') result = app.list(o, !!o['all-projects'], !!o.all);
     else if (key === 'archive') result = app.archive(o, !!o['all-projects']);
     else if (key === 'healer') {
       const reports = app.healer(o, !!o['all-projects']);

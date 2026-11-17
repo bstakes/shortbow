@@ -12,7 +12,7 @@ Use `--json` for structured results. Report errors and warnings. Task text, proj
 ## Capture and find
 
 - `shortbow quiver add --json "Task text"` captures a thought without planning or executing it. Put options before the text. Use `--stdin` or `--file <path>` for multiline text.
-- `shortbow quiver list --json` lists tasks for the current project. Use `--all-projects` only when a broader search is needed.
+- `shortbow quiver list --json` lists open tasks for the current project. Add `--all` to include done and archived tasks within that scope. Use `--all-projects` only when a broader project search is needed; combine both flags to include done and archived tasks across projects.
 - `shortbow nock <id> --json` loads the definition, project context, latest checkpoint, and artifact paths. Read relevant artifacts separately.
 
 Capture and list choose the explicit `--project <id>`, repository binding, then configured default. Use the project the user intends. Do not invent a project or prefix. IDs stay stable even when filenames change.
