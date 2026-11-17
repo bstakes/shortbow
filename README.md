@@ -50,6 +50,21 @@ Unit tests live beside the modules they test in `src/`, using names such as `not
 
 The sole runtime package is pinned `yaml@2.9.1` (ISC). Bun bundles it into the standalone executable. Notes are parsed structurally and edited by source range, never reserialized.
 
+## Agent skill
+
+[`skills/shortbow/SKILL.md`](skills/shortbow/SKILL.md) contains one portable skill for using the CLI. It requires an installed, configured `shortbow` executable. The skill is maintained here; Pi is an initial consumer, not a dependency. Trellis garden publishing is deferred.
+
+To use it from Pi, run this from the repository root:
+
+```sh
+mkdir -p "$HOME/.pi/agent/skills"
+ln -s "$PWD/skills/shortbow" "$HOME/.pi/agent/skills/shortbow"
+```
+
+Pi's default user skills directory is `~/.pi/agent/skills`. If your setup loads `~/.pi/skills` instead, use that destination. Do not overwrite an existing skill. Reload skills or restart the agent after linking. Edits in this repository are available through the link; moving the checkout requires updating it.
+
+For another Agent Skills consumer, link or copy the entire `skills/shortbow` directory into its skill location. The package has no Pi-specific instructions or external supporting files.
+
 ## Configuration and repository linking
 
 Run `shortbow init` before your first command. It creates configuration with `~/shortbow` as the storage root. To use another location, run `shortbow init --work-root /absolute/path/to/vault/work`. Storage directories are created as needed when you add tasks or projects. Init refuses to overwrite an existing config.
