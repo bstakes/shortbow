@@ -25,13 +25,15 @@ A local root does not need a project binding if the configured default is suitab
 
 If capture or list has no usable project, ask which existing project to use and pass `--project <id>` for this request. Do not set a global default or link the repository implicitly.
 
-If a new project is needed, ask for its name, project ID, and uppercase-letter prefix, then create it:
+If a new project is needed, ask for its name, project ID, uppercase-letter prefix, outcome, and current milestone, then create it:
 
 ```sh
-shortbow quest "Project name" --project <project-id> --prefix <PREFIX> --json
+shortbow quest "Project name" --project <project-id> --prefix <PREFIX> --outcome "Agreed outcome" --milestone "Agreed current milestone" --json
 ```
 
-Only link it to the local root or set it as the default when the user asks. Linking requires an existing recognized root; it does not turn an unmarked directory into one. Do not create `.jj` or `.shortbow.json` just to make discovery work without the user's agreement. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
+Interactive creation prompts for missing prefix, outcome, and current milestone. JSON and noninteractive calls never prompt. The text options accept nonempty, single-line values; omitted values keep template guidance outside interactive use. Do not invent answers. Repeat calls preserve existing brief text, even when text options or `--link` are supplied.
+
+Only link it to the local root or set it as the default when the user asks. For a new brief, `--link` fills repository metadata and context with the canonical absolute local root path, not a remote URL or nested directory. It does not backfill existing briefs. Linking requires an existing recognized root; it does not turn an unmarked directory into one. Do not create `.jj` or `.shortbow.json` just to make discovery work without the user's agreement. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
 
 `--all-projects` is supported only by list, archive, and healer and covers project-owned records only. It cannot be combined with `--project`. List's `--all` controls completed and archived task visibility separately. Healer normally repairs the current project; broad repair requires explicit `--all-projects`. Its prefix safety checks remain global even for one selected project.
 

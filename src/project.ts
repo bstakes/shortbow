@@ -50,25 +50,39 @@ export function projectPrefixText(raw: string, project: string, prefix: string):
   return raw.slice(0, start) + additions.join(n) + n + raw.slice(start);
 }
 
-export function projectBrief(name: string, project: string, prefix: string) {
+export interface ProjectTemplate { outcome?: string; milestone?: string }
+
+export function validateProjectTemplate(input: ProjectTemplate): ProjectTemplate {
+  const result: ProjectTemplate = {};
+  for (const key of ['outcome', 'milestone'] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim() || /[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)) fail(`Project ${key} must be nonempty, single-line text`, 2);
+    result[key] = value.trim();
+  }
+  return result;
+}
+
+export function projectBrief(name: string, project: string, prefix: string, input: ProjectTemplate = {}, repository?: string) {
   if (!validPrefix(prefix)) fail('Invalid project prefix');
+  const { outcome, milestone } = validateProjectTemplate(input);
   return `---
 kind: project
 project: ${JSON.stringify(project)}
 prefix: ${prefix}
 status: active
-repositories: []
+repositories: ${JSON.stringify(repository === undefined ? [] : [repository])}
 ---
 
 # ${name}
 
 ## Outcome
 
-What useful result this project should produce.
+${outcome ?? 'What useful result this project should produce.'}
 
 ## Current milestone
 
-The current stage or next demonstrable result.
+${milestone ?? 'The current stage or next demonstrable result.'}
 
 ## Milestones
 
@@ -87,8 +101,7 @@ Only current constraints and decisions that affect multiple tasks.
 
 ## Repositories and context
 
-Repository identity and local path when known; important documents or designs.
-A project may exist before a repository does.
+${repository === undefined ? 'Repository identity and local path when known; important documents or designs.\nA project may exist before a repository does.' : `Local repository root: ${JSON.stringify(repository)}`}
 
 ## Completion condition
 

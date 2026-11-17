@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { configInit, configSet, configShow, Shortbow, type Scope } from './shortbow.ts';
 import { Failure, fail } from './storage.ts';
 import { decodeText } from './notes.ts';
-import { resolveProjectPrefix } from './prefix-prompt.ts';
+import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
 
 const usage = `Usage: shortbow <command> [options]
 
@@ -15,7 +15,8 @@ Commands:
                                         Set storage or default project
   project link <project> [--replace]     Link the nearest local project root
   quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
-                                        Create a project, prompting for its prefix
+        [--outcome <text>] [--milestone <text>]
+                                        Create a project; prompt for prefix, outcome and milestone
   healer [--project <id> | --all-projects]
                                         Repair the current project, or all with --all-projects
   quiver add [--filename <name>] [<text> | --stdin | --file <path>]
@@ -44,6 +45,8 @@ Options:
   --json                  Print results as JSON
   --project <id>          Select a project
   --prefix <PREFIX>       Required project ID prefix, uppercase letters only
+  --outcome <text>        Set a new project outcome, single-line text
+  --milestone <text>      Set its current milestone, single-line text
   --default-project <id> Set the configured default project
   --all-projects          Select all projects instead of the current project
   --all                   Include done and archived tasks when listing
@@ -71,11 +74,11 @@ Route requires an explicit destination.
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
 
-export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
   const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode']);
-  const valued = new Set(['project', 'prefix', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
+  const valued = new Set(['project', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
@@ -119,7 +122,7 @@ async function main() {
     init: ['json', 'work-root'],
     'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
     'project link': ['json', 'replace'],
-    quest: ['json', 'project', 'prefix', 'link'],
+    quest: ['json', 'project', 'prefix', 'link', 'outcome', 'milestone'],
     'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects', 'all'], nock: scoped,
     adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
@@ -161,8 +164,10 @@ async function main() {
     else if (key === 'nock') result = app.load(p[0]!, o);
     else if (key === 'project link') result = app.link(p[0]!, !!o.replace);
     else if (key === 'quest') {
-      const prefix = await resolveProjectPrefix(o.prefix, app.prefixForQuest(p[0]!, o.project), !!process.stdin.isTTY && !!process.stderr.isTTY && !o.json);
-      result = app.quest(p[0]!, o.project, !!o.link, prefix);
+      const interactive = !!process.stdin.isTTY && !!process.stderr.isTTY && !o.json;
+      const prefix = await resolveProjectPrefix(o.prefix, app.prefixForQuest(p[0]!, o.project), interactive);
+      const template = await resolveProjectTemplate({ outcome: o.outcome, milestone: o.milestone }, app.templateNeededForQuest(p[0]!, o.project), interactive);
+      result = app.quest(p[0]!, o.project, !!o.link, prefix, template);
     }
     else if (key === 'adopt') result = app.adopt(p[0]!, o['if-match']);
     else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], o, !!o['danger-mode']);

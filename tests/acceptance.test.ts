@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { Shortbow } from "../src/shortbow.ts";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
@@ -796,11 +797,29 @@ describe("quest project bootstrap", () => {
     expect(result.link_path).toBe(join(realpathSync(dir), ".shortbow.json"));
     expect(JSON.parse(text(result.link_path))).toEqual({ version: 1, project: "custom-id" });
     expect(text(result.path)).toContain("# Project Name\n");
+    const content = text(result.path);
+    const metadata = parseYaml(content.match(/^---\n([\s\S]*?)\n---/)![1]!);
+    expect(metadata.repositories).toEqual([realpathSync(dir)]);
+    expect(content.split("## Repositories and context")[1]).toContain(realpathSync(dir));
+    expect(content).not.toContain(realpathSync(nested));
     expect(existsSync(join(nested, ".shortbow.json"))).toBe(false);
     const captured = run(["quiver", "add", "--json", "Uses linked project"], nested);
     expect(captured.code, captured.stderr).toBe(0);
     const task = JSON.parse(captured.stdout) as Task;
     expect(task.project).toBe("custom-id");
+  });
+  test("quest --link populates context from a Jujutsu-only root without Git", () => {
+    const dir = join(root, "quest-jj"), nested = join(dir, "nested/deep");
+    mkdirSync(join(dir, ".jj"), { recursive: true });
+    mkdirSync(nested, { recursive: true });
+    env.PATH = join(root, "no-executables");
+    const result = json<{ path: string; link_path: string }>(["quest", "Local quest", "--prefix", "LQ", "--link"], nested);
+    const content = text(result.path);
+    const metadata = parseYaml(content.match(/^---\n([\s\S]*?)\n---/)![1]!);
+    expect(metadata.repositories).toEqual([realpathSync(dir)]);
+    expect(content.split("## Repositories and context")[1]).toContain(realpathSync(dir));
+    expect(content).not.toContain(realpathSync(nested));
+    expect(result.link_path).toBe(join(realpathSync(dir), ".shortbow.json"));
   });
   test("quest --link preserves matching marker metadata and an existing brief", () => {
     const dir = repo("already-linked", "existing");

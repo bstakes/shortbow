@@ -4,7 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, updateText } from './notes.ts';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
-import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from './project.ts';
+import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix, validateProjectTemplate, type ProjectTemplate } from './project.ts';
 import { tasksBase } from './tasks-base.ts';
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
@@ -195,14 +195,20 @@ export class Shortbow {
     if (!validProject(project)) fail('Invalid project ID; use --project <id> to choose a canonical ID', 2);
     return { title, project };
   }
+  templateNeededForQuest(name: string, requestedProject?: string) {
+    const { project } = this.questIdentity(name, requestedProject);
+    this.preflightBrief(project);
+    return !entryExists(join(this.root, 'projects', project, 'PROJECT.md'));
+  }
   prefixForQuest(name: string, requestedProject?: string) {
     const { project } = this.questIdentity(name, requestedProject);
     this.preflightBrief(project);
     const path = join(this.root, 'projects', project, 'PROJECT.md');
     return entryExists(path) ? readProjectPrefix(decodeText(readOwned(this.root, path)), project) : null;
   }
-  quest(name: string, requestedProject?: string, link = false, requestedPrefix?: string) {
+  quest(name: string, requestedProject?: string, link = false, requestedPrefix?: string, template: ProjectTemplate = {}) {
     const { title, project } = this.questIdentity(name, requestedProject);
+    const context = validateProjectTemplate(template);
     const publishLink = link ? this.planLink(project, false) : undefined;
     this.preflightBrief(project);
     const folder = this.folder(project), archive = this.folder(project, true), path = join(dirname(folder), 'PROJECT.md');
@@ -214,7 +220,7 @@ export class Shortbow {
     const prefix = requestedPrefix ?? storedPrefix;
     if (!prefix) fail('Project prefix is required; pass --prefix <PREFIX>', 2);
     if (!validPrefix(prefix)) fail('Project prefix must contain uppercase letters A-Z only', 2);
-    const bytes = Buffer.from(snapshot === null ? projectBrief(title, project, prefix) : projectPrefixText(decodeText(snapshot), project, prefix));
+    const bytes = Buffer.from(snapshot === null ? projectBrief(title, project, prefix, context, publishLink?.root) : projectPrefixText(decodeText(snapshot), project, prefix));
     for (const other of this.projects()) {
       if (other === project) continue;
       const brief = safePath(this.root, join(this.root, 'projects', other, 'PROJECT.md'));
@@ -562,13 +568,13 @@ export class Shortbow {
     const root = localRoot(); if (!root) fail('Not in a local project root (.git, .jj, or .shortbow.json)');
     const snapshot = markerSnapshot(root), old = snapshot?.value, path = join(root, '.shortbow.json');
     if (old && old.project !== project && !replace) fail('Conflicting project binding; use project link <project> --replace', 3);
-    return () => {
+    return Object.assign(() => {
       this.prepare(project);
       const bytes = JSON.stringify({ ...old, version: 1, project }, null, 2) + '\n';
       if (snapshot) guardedReplace(root, path, bytes, snapshot.hash);
       else create(root, path, bytes);
       return { project, path, hash: hash(bytes) };
-    };
+    }, { root });
   }
   link(project: string, replace: boolean, hook?: SnapshotHook) {
     const publishLink = this.planLink(project, replace);
