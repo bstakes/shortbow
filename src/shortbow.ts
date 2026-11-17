@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, updateText } from './notes.ts';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
@@ -178,15 +178,23 @@ export class Shortbow {
     const binding = publishLink?.();
     return { name: title, project, prefix, path, tasks_path: folder, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
-  capture(text: string, scope: Scope) {
+  capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
     if (scope.general || scope.unassigned) fail('Cannot capture into legacy unassigned storage; use --project', 2);
+    let filename = scope.filename;
+    if (filename !== undefined) {
+      if (!filename.trim() || filename.startsWith('.') || /[/\\\x00-\x1f\x7f]/.test(filename) || (extname(filename) !== '' && extname(filename) !== '.md')) {
+        fail('Task filename must be a single visible name with an optional .md extension', 2);
+      }
+      if (!filename.endsWith('.md')) filename += '.md';
+    }
     let project: string, warning: string | null = null;
     try { project = this.destination(scope); }
     catch (e) { project = this.configuredDefault(); warning = `Saved in default project ${project}: ${(e as Error).message}`; }
     const folder = this.prepare(project);
+    if (filename !== undefined && entryExists(join(folder, filename))) fail(`Destination already exists: ${join(folder, filename)}`, 3);
     const id = this.allocateTaskId(project);
-    const path = join(folder, `${id}.md`);
+    const path = join(folder, filename ?? `${id}.md`);
     create(this.root, path, captured(text, id));
     return { ...this.readTask(path, project)!, warning };
   }

@@ -79,6 +79,8 @@ Commands:
 
 Retain `capture` as an alias for `quiver add`, `list` for `quiver list`, and `show` for `nock`. Aliases share parsing, validation, and output with their canonical commands.
 
+All capture input forms accept `--filename <name>` before the text begins. Use that exact single visible filename, appending `.md` when no extension is given; reject blank names, leading dots, path separators, control characters, and non-`.md` extensions with exit 2 before allocation or storage writes. Omission keeps `<id>.md`. Never overwrite any existing destination, including a directory or symlink; collisions exit 3. This changes only the definition filename, not stable identity, support layout, discovery, or routing behavior.
+
 Capture routing is explicit project, then current repository marker, then configured `default_project`. All use that ordinary project's prefix and sequence. Explicit selection bypasses the marker and default. Overrides affect one invocation and never change config, marker, cwd, or active task. Treat literal arguments after `--` and flag-like words after the thought begins as text. Reject conflicting text input sources.
 
 A malformed marker, missing routing value, invalid project ID, or repeated project option may fall back once to a valid configured default with a warning naming the actual destination. If no usable default exists, fail without success output or an unassigned write. Unknown or prefixless destination projects require explicit setup, not implicit creation. Missing thought is a usage error; an unusable work root or failed save is operational failure. Other commands reject invalid scopes rather than falling back. New captures store only thought and essential identity/completion metadata, without an empty planning form.

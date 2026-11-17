@@ -113,6 +113,8 @@ Each data command supports `--json`: one JSON value on stdout, diagnostics on st
 
 Existing names remain aliases: `list` for `quiver list`, `capture` for `quiver add`, `show` for `nock`, `update` for `draw`, and `artifact add` for `fletch`. Other commands are unchanged.
 
+Use `quiver add --filename "Import preview.md" "Add a preview before importing"` to give a task a readable filename in Obsidian. The `.md` extension is optional. Without the flag, the filename remains `<id>.md`. Supply a single visible filename, not a path; blank names, control characters, and extensions other than `.md` are rejected. Existing files are never overwritten. IDs and support folders stay unchanged, and all task commands still use the stable ID. The flag also works with `--stdin`, `--file`, and the `capture` alias.
+
 ```sh
 bun run shortbow -- quest "Project Name" --prefix PN [--project custom-id] --json
 bun run shortbow -- config set --default-project custom-id --json

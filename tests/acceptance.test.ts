@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { Shortbow } from "../src/shortbow.ts";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 let root: string;
@@ -131,6 +132,67 @@ describe("usage help", () => {
 });
 
 describe("stage1 configuration, capture and discovery", () => {
+  test("named captures retain stable IDs through reads, support writes and routing", () => {
+    const result = run(["quiver", "add", "--json", "--filename", "Preview import.md", "Add a preview"]);
+    expect(result.code, result.stderr).toBe(0);
+    const task = JSON.parse(result.stdout) as Task;
+    expect(basename(task.path)).toBe("Preview import.md");
+    expect(task.id).toBe("T-IN00001");
+    expect(text(task.path)).toContain("Add a preview");
+    expect(show(task).path).toBe(task.path);
+    expect(json<Task[]>(["quiver", "list"])[0]!.id).toBe(task.id);
+    json(["checkpoint", task.id, "--stdin"], root, "Resume here");
+    expect(show(task).checkpoint_path).toBe(support(task, "resume.md"));
+    const routed = json(["route", task.id, "--project", "target", "--if-match", task.hash]);
+    expect(basename(routed.path)).toBe("Preview import.md");
+    expect(json(["done", task.id]).done).toBe(true);
+    expect(basename(capture().path)).toBe("T-IN00002.md");
+  });
+
+  test("filename supports stdin, file input and the capture alias", () => {
+    const stdin = json(["capture", "--filename", "調査 notes", "--stdin"], root, "Research");
+    expect(basename(stdin.path)).toBe("調査 notes.md");
+    const source = join(root, "thought.txt");
+    put(source, "File capture");
+    const file = json(["quiver", "add", "--filename", "From file.md", "--file", source]);
+    expect(basename(file.path)).toBe("From file.md");
+    expect(text(file.path)).toContain("File capture");
+    const literal = capture("Literal --filename untouched.md");
+    expect(basename(literal.path)).toBe(`${literal.id}.md`);
+    expect(text(literal.path)).toContain("Literal --filename untouched.md");
+  });
+
+  test("unsafe filenames and invalid filename options fail without creating tasks", () => {
+    for (const name of ["", " ", ".", "..", "../escape.md", "/escape.md", "nested/note.md", "nested\\note.md", ".hidden.md", "note.txt", "note\nname.md", "note\u0000.md"]) {
+      if (name.includes("\u0000")) {
+        expect(() => new Shortbow(work).capture("Thought", { project: "inbox", filename: name })).toThrow("Task filename");
+        continue;
+      }
+      const result = run(["quiver", "add", "--json", "--filename", name, "Thought"]);
+      expect(result.code, name).toBe(2);
+      expect(result.stdout).toBe("");
+    }
+    failure(["quiver", "add", "--filename"], 2);
+    failure(["quiver", "add", "--filename", "one.md", "--filename", "two.md", "--stdin"], 2);
+    failure(["nock", "T-IN00001", "--filename", "one.md"], 2);
+    expect(existsSync(join(work, "projects/inbox/tasks"))).toBe(false);
+    expect(existsSync(join(work, ".shortbow/task-ids"))).toBe(false);
+  });
+
+  test("named captures never overwrite existing files, directories or symlinks", () => {
+    const dir = join(work, "projects/inbox/tasks");
+    const existing = join(dir, "Existing.md");
+    put(existing, "Mobile note\n");
+    mkdirSync(join(dir, "Directory.md"));
+    symlinkSync(existing, join(dir, "Link.md"));
+    for (const filename of ["Existing.md", "Directory.md", "Link.md"]) {
+      const result = run(["capture", "--json", "--filename", filename, "New thought"]);
+      expect(result.code, result.stderr).toBe(3);
+      expect(result.stdout).toBe("");
+    }
+    expect(text(existing)).toBe("Mobile note\n");
+    expect(lstatSync(join(dir, "Link.md")).isSymbolicLink()).toBe(true);
+  });
   test("repo-default capture from a nested directory uses only the root marker", () => {
     const dir = repo();
     const nested = join(dir, "src/nested");

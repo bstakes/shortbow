@@ -16,7 +16,7 @@ Commands:
   project link <project> [--replace]     Link the current repository
   quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
                                         Create a project, prompting for its prefix
-  quiver add [<text> | --stdin | --file <path>]
+  quiver add [--filename <name>] [<text> | --stdin | --file <path>]
                                         Capture a task
   quiver list [--all-projects]           List tasks
   nock <id>                             Load a task and its context
@@ -46,6 +46,7 @@ Options:
   --all-projects          List all projects and legacy unassigned records
   --stdin                 Read input from stdin
   --file <path>           Read input from a file
+  --filename <name>       Set a task filename, with optional .md extension
   --name <name>           Set an artifact filename
   --if-match <hash>       Require the current file's SHA-256 hash
   --replace               Replace an existing repository binding
@@ -59,11 +60,11 @@ everything after that argument is captured as text, including flags.
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
 
-export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean }
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; name?: string; replace?: boolean; link?: boolean; prefix?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
   const flags = new Set(['json', 'help', 'general', 'unassigned', 'stdin', 'replace', 'link', 'all-projects']);
-  const valued = new Set(['project', 'prefix', 'default-project', 'file', 'if-match', 'name', 'work-root']);
+  const valued = new Set(['project', 'prefix', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
@@ -111,7 +112,7 @@ async function main() {
     'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
     'project link': ['json', 'replace'],
     quest: ['json', 'project', 'prefix', 'link'],
-    'quiver add': ['json', 'project', 'stdin', 'file'], 'quiver list': [...scoped, 'all-projects'], nock: scoped,
+    'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects'], nock: scoped,
     adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
     fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
