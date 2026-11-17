@@ -102,7 +102,7 @@ Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`
 
 Run `shortbow --help` for usage, commands, and options. Command and group forms such as `shortbow draw --help` and `shortbow quiver --help` show the same reference without reading configuration or changing files.
 
-Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
+Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. `quiver add` and `capture` print `<id> <path>` so the task ID stays visible even with a custom filename. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
 
 - `quiver list` uses an explicit project, the repository marker, or configured default, in that order. `--all-projects` includes every project and legacy unassigned records.
 - `quest "Project Name"` bootstraps a project from the project brief template.

@@ -132,6 +132,40 @@ describe("usage help", () => {
 });
 
 describe("stage1 configuration, capture and discovery", () => {
+  test.each(["quiver add", "capture"])("%s prints task IDs and saved paths for every input source", command => {
+    const source = join(root, "thought.txt");
+    put(source, "File thought");
+    const inputs = [
+      { args: ["Text thought"], filename: "T-IN00001.md" },
+      { args: ["--filename", "Readable task", "--stdin"], stdin: "Stdin thought", filename: "Readable task.md" },
+      { args: ["--filename", "From file.md", "--file", source], filename: "From file.md" },
+    ];
+    for (const [index, input] of inputs.entries()) {
+      const id = `T-IN${String(index + 1).padStart(5, "0")}`;
+      const path = join(work, "projects/inbox/tasks", input.filename);
+      const result = run([...command.split(" "), ...input.args], root, input.stdin);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toBe(`${id} ${path}\n`);
+      expect(result.stderr).toBe("");
+      expect(json(["nock", id]).path).toBe(path);
+    }
+  });
+
+  test("human capture keeps routing warnings on stderr alongside the task ID and path", () => {
+    const result = run(["quiver", "add", "--project", "../invalid", "--filename", "Fallback.md", "Keep this thought"]);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`T-IN00001 ${join(work, "projects/inbox/tasks/Fallback.md")}\n`);
+    expect(result.stderr).toContain("Saved in default project inbox");
+  });
+
+  test("failed human captures do not print a task ID or saved path", () => {
+    for (const command of [["quiver", "add"], ["capture"]]) {
+      const result = run([...command, " "]);
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Capture text is required");
+    }
+  });
   test("named captures retain stable IDs through reads, support writes and routing", () => {
     const result = run(["quiver", "add", "--json", "--filename", "Preview import.md", "Add a preview"]);
     expect(result.code, result.stderr).toBe(0);

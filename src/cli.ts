@@ -169,6 +169,11 @@ async function main() {
     console.log(`\n## Latest checkpoint\n${task.checkpoint_content ?? 'No checkpoint.'}`);
     console.log(`\n## Artifacts\n${task.artifacts.length ? task.artifacts.join('\n') : 'No artifacts.'}`);
   }
+  else if (key === 'quiver add') {
+    const task = result as ReturnType<Shortbow['capture']>;
+    console.log(`${task.id} ${task.path}`);
+    if (task.warning) console.error(task.warning);
+  }
   else if (Array.isArray(result)) for (const row of result) console.log(`${row.name ?? row.id ?? 'pending'} ${row.path}`);
   else { const r = result as Record<string, unknown>; console.log(r.path ?? JSON.stringify(result)); if (r.warning) console.error(r.warning); }
 }

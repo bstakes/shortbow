@@ -55,7 +55,7 @@ The user config selects the local work folder. The repo marker selects the proje
 
 Entrypoint is `bun run src/cli.ts`. Package scripts provide `bun run shortbow -- ...`, `bun test`, and `bun run typecheck`. Document optional executable compilation with Bun.
 
-Each data command accepts `--json`, which writes one JSON value to stdout. Diagnostics go to stderr. Human output is brief and includes saved paths for writes.
+Each data command accepts `--json`, which writes one JSON value to stdout. Diagnostics go to stderr. Human output is brief and includes saved paths for writes. Successful `quiver add` and `capture` commands print `<id> <path>` on one line, including with a custom filename; routing warnings remain on stderr.
 
 Exit codes:
 
