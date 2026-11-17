@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, updateText } from './notes.ts';
@@ -6,7 +6,7 @@ import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safeP
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from './project.ts';
 
-import { guardPendingRoute, journalPath, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
+import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
 export interface Scope { general?: boolean; unassigned?: boolean; project?: string }
 export interface Task { id: string | null; done: boolean; project: string | null; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
@@ -116,7 +116,7 @@ export class Shortbow {
     }
     return path;
   }
-  folder(project: string | null) { return this.ownedDirectory(project === null ? join(this.root, 'unassigned') : join(this.root, 'projects', project, 'tasks')); }
+  folder(project: string | null, archived = false) { return this.ownedDirectory(project === null ? join(this.root, 'unassigned') : join(this.root, 'projects', project, archived ? 'archive' : 'tasks')); }
   private preflightBrief(project: string | null) {
     if (project === null) return;
     this.folder(project);
@@ -158,7 +158,8 @@ export class Shortbow {
     const { title, project } = this.questIdentity(name, requestedProject);
     const publishLink = link ? this.planLink(project, false) : undefined;
     this.preflightBrief(project);
-    const folder = this.folder(project), path = join(dirname(folder), 'PROJECT.md');
+    const folder = this.folder(project), archive = this.folder(project, true), path = join(dirname(folder), 'PROJECT.md');
+    supportContainer(this.root, archive);
     const created = !entryExists(path);
     const snapshot = created ? null : readOwned(this.root, path);
     const storedPrefix = snapshot === null ? null : readProjectPrefix(decodeText(snapshot), project);
@@ -173,10 +174,11 @@ export class Shortbow {
     }
     claimProjectPrefix(this.root, prefix, project);
     ensure(this.root, folder);
+    ensure(this.root, archive);
     if (created) create(this.root, path, bytes);
     else if (!bytes.equals(snapshot!)) guardedReplace(this.root, path, bytes, hash(snapshot!));
     const binding = publishLink?.();
-    return { name: title, project, prefix, path, tasks_path: folder, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
+    return { name: title, project, prefix, path, tasks_path: folder, archive_path: archive, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
   capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
@@ -204,18 +206,18 @@ export class Shortbow {
     claimProjectPrefix(this.root, prefix, project);
     const projects = [null, ...this.projects()];
     const ids = projects.flatMap(project => {
-      const folder = this.folder(project);
-      // Orphan support and occupied definition paths still own their namespace.
-      const names = existsSync(folder) ? readdirSync(folder).map(name => name.replace(/\.md$/, '')) : [];
-      return [...names, ...this.listProject(project).flatMap(task => task.id === null ? [] : [task.id])];
+      const folders = project === null ? [this.folder(project)] : [this.folder(project), this.folder(project, true)];
+      // Archived definitions and orphan support still own their namespace.
+      const names = folders.flatMap(folder => existsSync(folder) ? readdirSync(folder).map(name => name.replace(/\.md$/, '')) : []);
+      return [...names, ...this.identityTasks(project).flatMap(task => task.id === null ? [] : [task.id])];
     });
     const id = reserveTaskId(this.root, prefix, ids);
     // Discovery skips malformed notes, but they must not silently donate an ID.
-    for (const project of projects) this.listProject(project, undefined, id);
+    for (const project of projects) this.identityTasks(project, undefined, id);
     return id;
   }
   readTask(path: string, project: string | null): Task | null {
-    this.folder(project);
+    this.ownedDirectory(dirname(path));
     const bytes = readOwned(this.root, path), content = decodeText(bytes);
     const info = identity(parseNote(content), true);
     if (!info) return null;
@@ -238,8 +240,8 @@ export class Shortbow {
     }
     return { ...info, project, path, hash: hash(bytes), content, project_path: project === null ? null : join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
   }
-  listProject(project: string | null, excludedPath?: string, targetId?: string) {
-    const folder = this.folder(project);
+  listProject(project: string | null, excludedPath?: string, targetId?: string, archived = false) {
+    const folder = this.folder(project, archived);
     if (!existsSync(folder)) return [];
     const results: Task[] = [];
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name))) {
@@ -261,6 +263,9 @@ export class Shortbow {
     }
     return results;
   }
+  private identityTasks(project: string | null, excludedPath?: string, targetId?: string) {
+    return [false, ...(project === null ? [] : [true])].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
+  }
   list(scope: Scope, allProjects = false) {
     if (!allProjects) return this.listProject(this.readScope(scope));
     if (scope.general || scope.unassigned || scope.project !== undefined) fail('--all-projects conflicts with --unassigned, --general and --project', 2);
@@ -274,7 +279,7 @@ export class Shortbow {
       if (!validProject(entry.name)) { console.error(`${project}: Skipping noncanonical project entry`); return false; }
       if (!entry.isDirectory()) { console.error(`${project}: Skipping non-directory project entry`); return false; }
       safePath(this.root, project);
-      try { this.folder(entry.name); }
+      try { this.folder(entry.name); this.folder(entry.name, true); }
       catch (error) { console.error(`${project}: Skipping unsafe project entry: ${(error as Error).message}`); return false; }
       return true;
     }).map(entry => entry.name);
@@ -282,7 +287,7 @@ export class Shortbow {
   find(id: string, scope: Scope = {}): Task {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
     const projects = scope.general || scope.unassigned || scope.project !== undefined ? [this.readScope(scope)] : [null, ...this.projects()];
-    const tasks = projects.flatMap(project => this.listProject(project, undefined, id)).filter(task => task.id === id);
+    const tasks = projects.flatMap(project => this.identityTasks(project, undefined, id)).filter(task => task.id === id);
     if (tasks.length > 1) fail(`Duplicate task ID: ${tasks.map(t => t.path).join(', ')}`, 3);
     if (!tasks.length) fail('Task not found');
     return tasks[0]!;
@@ -309,7 +314,7 @@ export class Shortbow {
     let project: string | null;
     if (dirname(path) === this.folder(null)) project = null;
     else {
-      const candidates = this.projects().filter(p => dirname(path) === this.folder(p));
+      const candidates = this.projects().filter(p => [this.folder(p), this.folder(p, true)].includes(dirname(path)));
       if (candidates.length !== 1) fail('Adoption requires an immediate destination definition');
       project = candidates[0]!;
     }
@@ -323,7 +328,7 @@ export class Shortbow {
     }
     const next = adoptText(note, () => this.allocateTaskId(project));
     const id = identity(parseNote(next))!.id;
-    const duplicates = [null, ...this.projects()].flatMap(p => this.listProject(p, path, id!)).filter(t => t.id === id);
+    const duplicates = [null, ...this.projects()].flatMap(p => this.identityTasks(p, path, id!)).filter(t => t.id === id);
     if (duplicates.length) fail('Duplicate task ID', 3);
     guardedReplace(this.root, path, next, hash(bytes));
     return this.readTask(path, project)!;
@@ -337,13 +342,80 @@ export class Shortbow {
     guardedReplace(this.root, task.path, next, hash(bytes));
     return this.readTask(task.path, task.project)!;
   }
-  complete(id: string, done: boolean, expected: string | undefined, scope: Scope = {}) {
-    guardPendingRoute(this.root, id);
-    const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
+  private pendingMove(id: string) {
+    const journal = pendingRoute(this.root, id);
+    if (journal) for (const move of journal.moves) for (const endpoint of [move.from, move.to]) {
+      this.ownedDirectory(dirname(endpoint));
+      this.ownedDirectory(join(dirname(endpoint), id));
+    }
+    return journal;
+  }
+  private preflightMove(task: Task, to: string) {
+    this.ownedDirectory(dirname(to));
+    if (entryExists(to)) fail(`Move destination collision: ${to}`, 3);
+    if (task.id !== null) {
+      this.ownedDirectory(join(dirname(task.path), task.id));
+      this.ownedDirectory(join(dirname(to), task.id));
+      preflightSupport(this.root, task.id, task.path, to);
+    }
+  }
+  private relocateCompletion(task: Task, done: boolean, next: string, hook?: RouteHook) {
+    const to = task.project === null ? task.path : join(this.folder(task.project, done), basename(task.path));
+    if (task.path === to) {
+      guardedReplace(this.root, task.path, next, task.hash);
+      return this.readTask(task.path, task.project)!;
+    }
+    this.preflightMove(task, to);
+    const path = startRoute(this.root, task.id!, task.path, to, task.project, task.hash, hook, { operation: done ? 'archive' : 'reopen', content: next });
+    return this.readTask(path, task.project)!;
+  }
+  complete(id: string, done: boolean, expected: string | undefined, scope: Scope = {}, hook?: RouteHook) {
+    const operation = done ? 'archive' : 'reopen';
+    const pending = this.pendingMove(id);
+    if (pending && pending.operation !== operation) guardPendingRoute(this.root, id);
+    const task = this.find(id, scope);
+    const resumed = resumeRoute(this.root, id, task.project, expected, hook, operation);
+    if (resumed) return this.readTask(resumed, task.project)!;
+    const bytes = readOwned(this.root, task.path);
     checkHash(bytes, expected);
     const next = completionText(parseNote(decodeText(bytes)), done);
-    guardedReplace(this.root, task.path, next, hash(bytes));
-    return this.readTask(task.path, task.project)!;
+    return this.relocateCompletion({ ...task, hash: hash(bytes) }, done, next, hook);
+  }
+  archive(scope: Scope = {}, allProjects = false, hook?: RouteHook) {
+    if (scope.general || scope.unassigned) fail('Archive requires a project, not legacy unassigned storage', 2);
+    if (allProjects && scope.project !== undefined) fail('--all-projects conflicts with --project', 2);
+    const projects = allProjects ? this.projects().sort() : [this.destination(scope)];
+    const results: Task[] = [];
+    // A definition may already be archived while its interruption journal remains.
+    const journals = safePath(this.root, join(this.root, '.shortbow/routes'));
+    if (existsSync(journals)) for (const name of readdirSync(journals).sort()) {
+      if (!/^T-[A-Za-z0-9_-]+\.json$/.test(name)) continue;
+      const id = name.slice(0, -5), journal = pendingRoute(this.root, id);
+      if (journal?.operation !== 'archive' || journal.project === null || !projects.includes(journal.project)) continue;
+      this.pendingMove(id);
+      const task = this.find(id);
+      const path = resumeRoute(this.root, id, task.project, undefined, hook, 'archive')!;
+      results.push(this.readTask(path, task.project)!);
+    }
+    for (const project of projects) for (const task of this.listProject(project)) {
+      if (!task.done) continue;
+      if (task.id !== null) {
+        guardPendingRoute(this.root, task.id);
+        const found = this.find(task.id);
+        if (found.path !== task.path) fail(`Ambiguous archive identity: ${task.path}`, 3);
+        results.push(this.relocateCompletion(task, true, task.content, hook));
+      } else {
+        const to = join(this.folder(project, true), basename(task.path));
+        this.preflightMove(task, to);
+        ensure(this.root, dirname(to));
+        checkHash(readOwned(this.root, task.path), task.hash, true);
+        safePath(this.root, to);
+        if (entryExists(to)) fail(`Move destination collision: ${to}`, 3);
+        renameSync(task.path, to);
+        results.push(this.readTask(to, project)!);
+      }
+    }
+    return results;
   }
   supportPath(task: Task, name: string) {
     if (!name || name === '.' || name === '..' || /[/\\\\\x00-\x1f]/.test(name) || isAbsolute(name)) fail('Use a safe single filename', 2);
@@ -384,20 +456,12 @@ export class Shortbow {
     // A retry can move support before the primary definition is discoverable.
     // Guard both journal endpoints before handing control to route recovery;
     // resumeRoute still performs its full journal, digest and stale checks.
-    const pending = journalPath(this.root, id);
-    if (existsSync(pending)) {
-      const journal = JSON.parse(readOwned(this.root, pending).toString());
-      if (Array.isArray(journal?.moves)) for (const move of journal.moves) {
-        for (const endpoint of [move?.from, move?.to]) if (typeof endpoint === 'string') {
-          this.ownedDirectory(dirname(endpoint));
-          this.ownedDirectory(join(dirname(endpoint), id));
-        }
-      }
-    }
+    this.pendingMove(id);
+    const task = this.find(id);
     const resumed = resumeRoute(this.root, id, project, expected, hook);
     if (resumed) return this.readTask(resumed, project)!;
-    const task = this.find(id);
-    const to = join(this.folder(project), basename(task.path));
+    const archived = task.project !== null && dirname(task.path) === this.folder(task.project, true);
+    const to = join(this.folder(project, archived), basename(task.path));
     this.ownedDirectory(join(dirname(task.path), id));
     // Collision checks happen before directory preparation or journal publication.
     if (task.path !== to && (entryExists(to) || entryExists(join(dirname(to), id)))) fail('Route destination collision', 3);

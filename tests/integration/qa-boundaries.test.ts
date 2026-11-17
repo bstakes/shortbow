@@ -19,15 +19,20 @@ for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible'])
   try {
     expect(app.list({ project: 'inbox' }).map(t => t.id)).toEqual([task.id]);
     expect(app.find(task.id!).artifacts).toEqual([]);
-    const done = app.complete(task.id!, true, task.hash); expect(done.done).toBe(true);
-    const updated = app.update(task.id!, 'Brief', done.hash); expect(updated.content).toContain('Keep');
+    const updated = app.update(task.id!, 'Brief', task.hash); expect(updated.content).toContain('Keep');
     if (['file', 'symlink', 'inaccessible'].includes(state)) {
       expect(diagnostic).toHaveBeenCalled();
+      // Completion now moves support and must reject unsafe containers before changing done.
+      expect(() => app.complete(task.id!, true, updated.hash)).toThrow();
+      expect(readFileSync(task.path, 'utf8')).toBe(updated.content);
       expect(() => app.checkpoint(task.id!, Buffer.from('No'), undefined)).toThrow();
       expect(() => app.artifactWrite(task.id!, 'no.md', Buffer.from('No'), false, undefined)).toThrow();
       expect(() => app.route(task.id!, { project: 'new' }, updated.hash)).toThrow();
       expect(existsSync(join(app.root, 'projects/new/tasks', task.id!))).toBe(false);
-    } else expect(app.route(task.id!, { project: 'new' }, updated.hash).done).toBe(true);
+    } else {
+      const done = app.complete(task.id!, true, updated.hash); expect(done.done).toBe(true);
+      expect(app.route(task.id!, { project: 'new' }, done.hash).done).toBe(true);
+    }
     expect(readFileSync(join(outside, 'secret.md'), 'utf8')).toBe('Untouched');
     expect(existsSync(join(outside, 'resume.md'))).toBe(false);
   } finally { diagnostic.mockRestore(); if (state === 'inaccessible') chmodSync(support, 0o700); }

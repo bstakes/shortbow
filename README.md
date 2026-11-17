@@ -73,11 +73,11 @@ shortbow quest "Shortbow" --prefix SB --link
 shortbow quest "Project Name" --project custom-id --prefix PN --json
 ```
 
-This creates `projects/shortbow/PROJECT.md` and an empty `tasks/` directory under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
+This creates `projects/shortbow/PROJECT.md` and empty sibling `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
 
 Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the current Git root, including from nested directories. Without it, quest leaves repository bindings alone. Conflicting bindings require `project link <id> --replace`; invalid markers and missing repositories fail before project creation.
 
-JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
+JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
 
 ## Storage
 
@@ -89,6 +89,7 @@ projects/shortbow/tasks/T-SB00001.md  # authoritative definition
 projects/shortbow/tasks/T-SB00001/   # optional support folder
   resume.md                          # current checkpoint only
   research.md                        # example artifact
+projects/shortbow/archive/          # completed definitions and their support folders
 .shortbow/prefixes/SB               # permanent project prefix ownership
 .shortbow/task-ids/T-SB00001         # permanent ID reservation
 unassigned/                        # legacy records only, never new captures
@@ -96,7 +97,7 @@ unassigned/                        # legacy records only, never new captures
 
 Project directories use lowercase IDs; support folders use the exact task ID. Capture creates only the definition and its ID reservation, without an empty planning form or support folder. Flat definitions let mobile notes stay in place. Titles can change independently of IDs and filenames.
 
-Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`. Other prefixes start independently at `00001`. Capture uses the resolved project's properties; adoption uses its containing project. Existing GUID and numeric IDs remain valid. Routing preserves the ID and original prefix even when the task changes projects. Matching-prefix task IDs, occupied paths, and permanent reservations prevent reuse, including after deletion or restart. Keep `.shortbow/prefixes/` and `.shortbow/task-ids/` when backing up or moving storage. Failed saves can leave gaps. Exhaustion fails for that prefix without wrapping. Exclusive claims and reservations coordinate local CLI processes, not independent syncing devices.
+Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`. Other prefixes start independently at `00001`. Capture uses the resolved project's properties; adoption uses its containing project. Existing GUID and numeric IDs remain valid. Routing preserves the ID and original prefix even when the task changes projects. Matching-prefix task IDs, occupied paths, and permanent reservations prevent reuse, including archived tasks and after deletion or restart. Keep `.shortbow/prefixes/` and `.shortbow/task-ids/` when backing up or moving storage. Failed saves can leave gaps. Exhaustion fails for that prefix without wrapping. Exclusive claims and reservations coordinate local CLI processes, not independent syncing devices.
 
 ## Commands
 
@@ -104,7 +105,8 @@ Run `shortbow --help` for usage, commands, and options. Command and group forms 
 
 Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. `quiver add` and `capture` print `<id> <path>` so the task ID stays visible even with a custom filename. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
 
-- `quiver list` uses an explicit project, the repository marker, or configured default, in that order. `--all-projects` includes every project and legacy unassigned records.
+- `quiver list` uses an explicit project, the repository marker, or configured default, in that order. Project listings show `tasks/` only, not `archive/`. `--all-projects` includes every project's active tasks and legacy unassigned records.
+- `archive` sweeps completed notes from project `tasks/` into sibling `archive/` directories.
 - `quest "Project Name"` bootstraps a project from the project brief template.
 - `quiver add` captures a thought without planning it.
 - `nock` loads a task's definition, project context, latest checkpoint, and artifact list for work.
@@ -128,6 +130,7 @@ bun run shortbow -- adopt /absolute/path/to/work/projects/foo/tasks/mobile.md --
 bun run shortbow -- draw T-ID --file brief.md --if-match HASH [--project foo] --json
 bun run shortbow -- done T-ID [--if-match HASH] [--project foo] --json
 bun run shortbow -- reopen T-ID [--if-match HASH] [--project foo] --json
+bun run shortbow -- archive [--project foo | --all-projects] --json
 bun run shortbow -- checkpoint T-ID --stdin [--if-match HASH] --json < handoff.md
 bun run shortbow -- fletch T-ID --file sample.bin [--name sample.bin] --json
 bun run shortbow -- artifact list T-ID [--project foo] --json
@@ -139,7 +142,7 @@ Square brackets and parentheses above describe alternatives; do not type them li
 
 Capture routing is explicit project, then current repository marker, then configured `default_project`. Overrides affect only one invocation. Invalid/repeated project routing, missing `--project` values with usable input, or malformed markers can save once in a valid configured default with a warning. Without a usable default, the command fails without inventing a destination. Unknown or prefixless projects require setup, not implicit creation. Explicit valid projects bypass marker and default. Other commands reject invalid scopes. Capture never plans or executes the thought.
 
-`--all-projects` bypasses both marker and default and cannot be combined with narrower scopes. `--unassigned` selects legacy `unassigned/` records; `--general` remains a deprecated alias for this legacy selector, not a default project. Neither is a capture or route destination. Global ID operations search all known destinations, including legacy records. Explicit scopes constrain lookup; duplicate IDs fail rather than choosing one.
+`--all-projects` bypasses both marker and default and cannot be combined with narrower scopes. `--unassigned` selects legacy `unassigned/` records; `--general` remains a deprecated alias for this legacy selector, not a default project. Neither is a capture or route destination. Global ID operations, including `nock`, search active tasks, project archives, and legacy records. Explicit scopes constrain lookup; duplicate IDs fail rather than choosing one.
 
 Listing and `nock` do not write or adopt. `nock` returns definition content, exact hash, project brief path and `project_content`, optional checkpoint path and `checkpoint_content`, and artifact paths without loading artifact contents. Missing context is null; unsafe or unreadable context is diagnosed and returned as null. Human output shows the loaded text and artifact paths.
 
@@ -155,7 +158,23 @@ Capture records store the thought and essential identity/completion metadata wit
 
 Only once useful brief content exists, Shortbow adds a `shortbow_brief` ownership token in frontmatter and matching whole-line boundary comments. Later updates replace only the content inside that token's boundaries. Originally captured delimiter-looking text is not treated as owned content. Original capture, ID, done state, unknown metadata, and unrelated body content remain untouched. Missing, repeated, damaged, inline, reversed, or injected owned boundaries are rejected, not guessed. Keep the ownership field and boundary comments intact. Bare ownership tokens in brief text are ordinary data. Blank briefs and replacement text containing managed marker syntax are rejected before saving. This includes loose, inline, or damaged Shortbow comments containing the current ownership token. Loose comments with other tokens remain ordinary data. A rejected update leaves the last valid note and its hash unchanged. Duplicate/unsafe identity metadata layouts and lossy UTF-8 rewrites are rejected; BOM-prefixed frontmatter requires manual cleanup.
 
-`done`/`reopen` edit only the boolean completion field and are idempotent. Checkpoint replaces only `resume.md`; replacing an existing checkpoint requires its hash. Artifacts copy exact binary bytes or stdin text and leave the source untouched. Add refuses collisions; replace requires a hash. Artifact names are single filenames, not paths; `resume.md` is reserved. Support writes never alter the definition or completion. Missing support is normal; non-directory, symlinked, unreadable or otherwise unavailable support is diagnosed without hiding the definition or blocking definition-only edits. Support writes and route preflight reject unsafe/unavailable containers without following links or preparing destination project storage.
+`done` sets `done: true` and moves a project definition and its optional `<id>/` support folder into that project's `archive/`. `reopen` restores both to `tasks/` and sets `done: false`. Both preserve the filename and all definition bytes other than the completion field, preserve support contents, and are idempotent. Legacy unassigned records stay in place when completed or reopened; there is no unassigned archive. Checkpoints and artifacts use support beside the actual definition, including in archives. Checkpoint replaces only `resume.md`; replacing an existing checkpoint requires its hash. Artifacts copy exact binary bytes or stdin text and leave the source untouched. Add refuses collisions; replace requires a hash. Artifact names are single filenames, not paths; `resume.md` is reserved. Support writes never alter the definition or completion. Missing support is normal; non-directory, symlinked, unreadable or otherwise unavailable support is diagnosed without hiding the definition or blocking definition-only edits. Support writes and route preflight reject unsafe/unavailable containers without following links or preparing destination project storage.
+
+### Recurring archive sweep
+
+Set the boolean `done` property using Obsidian's property checkbox, then run:
+
+```sh
+shortbow archive                       # repository project, otherwise configured default
+shortbow archive --project shortbow --json
+shortbow archive --all-projects --json
+```
+
+`archive [--project <id> | --all-projects] [--json]` scans active project `tasks/` for `done: true`, including ID-less phone/mobile notes. It moves definitions and any identified support folders into the same project's `archive/` without adopting notes or rewriting their contents. Only the boolean `done` property controls completion, not body checkboxes or `status`. `--all-projects` sweeps every project and excludes legacy unassigned records. Neither `--unassigned` nor `--general` is accepted.
+
+The sweep is repeatable and idempotent, not a migration. It checks for stale content and refuses to overwrite destinations. It is an explicit command, not a watcher or sync service; reads never trigger archive processing.
+
+JSON output is an array of moved tasks, empty when there is nothing to archive. Human output lists moved IDs and paths, or reports that no completed tasks remain. A move failure stops the sweep; earlier successful moves stay archived. Resolve the error and rerun the command.
 
 ### Hashes, routing recovery, and limitations
 
@@ -163,7 +182,9 @@ Hashes are SHA-256 of exact saved bytes, for example from `sha256sum PATH`. Alwa
 
 Existing-file writes use adjacent temporary files, recheck current bytes immediately before atomic replacement, and clean temporary files on failure. New files are published with an exclusive local hard-link so existing files cannot be overwritten. Symlinks at/below the configured root are rejected; the configured root's parent ancestry is trusted machine configuration.
 
-Route preserves the ID, filename, definition bytes, and support bytes; it does not edit a repo marker. It preflights collisions, then records one narrow operation journal under `work_root/.shortbow/routes/` before moving anything. After interruption, retry **the same route command and definition hash**: completed moves are verified and unfinished moves resume. Journals are removed after success. Conflicting destinations, changed content, and unexpected files fail closed. Do not delete journals to force a retry: a partially moved task may have its definition and support in different locations. Inspect/reconcile unexpected external changes before retrying. This is local recovery, not a database or sync service.
+Route preserves the ID, filename, definition bytes, and support bytes; it does not edit a repo marker. Archived tasks route into the destination project's `archive/`, retaining their archived location. It preflights collisions, then records one narrow operation journal under `work_root/.shortbow/routes/` before moving anything. After interruption, retry **the same route command and definition hash**: completed moves are verified and unfinished moves resume. Journals are removed after success. Conflicting destinations, changed content, and unexpected files fail closed. Do not delete journals to force a retry: a partially moved task may have its definition and support in different locations. Inspect/reconcile unexpected external changes before retrying. This is local recovery, not a database or sync service.
+
+Identified multi-file archive and reopen moves reuse the move journals and collision/stale checks. After interruption, retry the same command, retaining any supplied definition hash. An all-project archive sweep retries archive journals without repeating previously finished moves. Do not delete journals to bypass recovery checks.
 
 Assume **one writer per task**. Hash checks and atomic replacement are not distributed locking; iCloud may expose old or simultaneous edits. Wait for sync and avoid editing the same task from two devices/agents at once. No watcher, server, filesystem-wide transaction, power-loss durability guarantee, or automatic conflict resolution is provided. Local hard-links and same-filesystem renames are required; an unsupported/cross-filesystem move fails safely and leaves its journal for diagnosis/retry. An interrupted route can temporarily expose support at the destination while its definition remains at the source.
 

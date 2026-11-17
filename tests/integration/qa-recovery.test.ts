@@ -77,7 +77,8 @@ test('SB-R5 isolate unsafe discovery entries but reject explicit scopes and writ
   const listed = cli(['list', '--general']); expect(listed.exitCode).toBe(0); expect(JSON.parse(listed.stdout.toString())).toEqual([]); expect(listed.stderr.toString()).toContain(noteLink);
   const shown = cli(['show', task.id!]); expect(shown.exitCode).toBe(0); expect(shown.stderr.toString()).toContain(projectLink); expect(shown.stderr.toString()).toContain(supportLink);
   expect(JSON.parse(shown.stdout.toString()).artifacts).toEqual([join(dirname(task.path), task.id!, 'safe.md')]);
-  expect(cli(['done', task.id!]).exitCode).toBe(0);
+  expect(cli(['done', task.id!]).exitCode).not.toBe(0);
+  expect(readFileSync(task.path, 'utf8')).toBe(task.content);
   expect(cli(['list', '--project', 'alias']).exitCode).not.toBe(0);
   expect(cli(['artifact', 'replace', task.id!, 'linked.md', '--stdin', '--if-match', task.hash]).exitCode).not.toBe(0);
   expect(cli(['capture', '--project', 'alias', 'No write']).exitCode).not.toBe(0);

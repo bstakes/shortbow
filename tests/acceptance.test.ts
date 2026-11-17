@@ -421,21 +421,22 @@ describe("stage2 identity, definition and completion", () => {
     const augmented = text(task.path).replace("done: false", "done: false # retain this comment\ncustom: {keep: true}");
     put(task.path, augmented);
     const initial = show(task);
-    json(["done", task.id, "--if-match", initial.hash]);
+    const archived = json(["done", task.id, "--if-match", initial.hash]);
     expect(show(task).done).toBe(true);
-    expect(text(task.path)).toContain("# retain this comment\ncustom: {keep: true}");
-    expect(text(task.path)).toContain("Original request");
-    const completed = text(task.path);
+    expect(existsSync(task.path)).toBe(false);
+    expect(text(archived.path)).toContain("# retain this comment\ncustom: {keep: true}");
+    expect(text(archived.path)).toContain("Original request");
+    const completed = text(archived.path);
     json(["done", task.id]);
-    expect(text(task.path)).toBe(completed);
+    expect(text(archived.path)).toBe(completed);
     failure(["reopen", task.id, "--if-match", initial.hash], 3);
     expect(show(task).done).toBe(true);
     json(["reopen", task.id]);
     expect(show(task).done).toBe(false);
   });
   test("update preserves capture, ID, completion, metadata and unrelated user content", () => {
-    const task = capture("My original wording");
-    json(["done", task.id]);
+    const captured = capture("My original wording");
+    const task = json(["done", captured.id]);
     put(task.path, text(task.path).replace("done: true", "done: true\ncustom: [a, b]"));
     const input = join(root, "brief.md");
     put(input, "Deliver a CSV preview.\n\n- Show invalid rows.\n");
@@ -798,10 +799,11 @@ describe("quest project bootstrap", () => {
   test("quest creates a named project from the template without binding a repository", () => {
     const dir = repo("quest-repo", "other");
     const marker = text(join(dir, ".shortbow.json"));
-    const result = json<{ project: string; path: string; tasks_path: string; hash: string; created: boolean }>(["quest", "Project Name", "--prefix", "PN"], dir);
+    const result = json<{ project: string; path: string; tasks_path: string; archive_path: string; hash: string; created: boolean }>(["quest", "Project Name", "--prefix", "PN"], dir);
     expect(result.project).toBe("project-name");
     expect(result.path).toBe(join(work, "projects/project-name/PROJECT.md"));
     expect(result.tasks_path).toBe(join(work, "projects/project-name/tasks"));
+    expect(result.archive_path).toBe(join(work, "projects/project-name/archive"));
     expect(result.created).toBe(true);
     expect(result.hash).toBe(hash(text(result.path)));
     expect(text(result.path)).toContain("kind: project\n");
@@ -810,7 +812,8 @@ describe("quest project bootstrap", () => {
       expect(text(result.path)).toContain(`## ${heading}\n`);
     }
     expect(readdirSync(result.tasks_path)).toEqual([]);
-    expect(readdirSync(dirname(result.path)).sort()).toEqual(["PROJECT.md", "tasks"]);
+    expect(readdirSync(result.archive_path)).toEqual([]);
+    expect(readdirSync(dirname(result.path)).sort()).toEqual(["PROJECT.md", "archive", "tasks"]);
     expect(text(join(dir, ".shortbow.json"))).toBe(marker);
     const task = capture("Work on the new project", ["--project", result.project]);
     const loaded = json<Task & { project_content: string }>(["nock", task.id]);

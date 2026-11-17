@@ -90,7 +90,7 @@ for (const spelling of ['true', 'false', 'TRUE', 'FALSE', 'True', 'False']) for 
     expect(before).toContain(after.slice(after.indexOf('# Keep comment')));
     const done = app.complete(adopted.id!, true, updated.hash);
     const doneText = before.replace(`done: ${spelling} #`, 'done: true #');
-    expect(readFileSync(path, 'utf8')).toBe(doneText);
+    expect(readFileSync(done.path, 'utf8')).toBe(doneText);
     const reopened = app.complete(adopted.id!, false, done.hash);
     const reopenedText = doneText.replace('done: true #', 'done: false #');
     expect(readFileSync(path, 'utf8')).toBe(reopenedText);

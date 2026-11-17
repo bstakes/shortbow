@@ -23,8 +23,10 @@ Commands:
   adopt <path> --if-match <hash>         Adopt a Markdown task
   draw <id> --file <path> --if-match <hash>
                                         Save a preparation brief
-  done <id> [--if-match <hash>]          Mark a task complete
-  reopen <id> [--if-match <hash>]        Reopen a task
+  done <id> [--if-match <hash>]          Complete and archive a task
+  reopen <id> [--if-match <hash>]        Restore a task to active storage
+  archive [--project <id> | --all-projects]
+                                        Archive tasks already marked done
   checkpoint <id> (--stdin | --file <path>) [--if-match <hash>]
                                         Save a checkpoint
   fletch <id> (--stdin --name <name> | --file <path> [--name <name>])
@@ -118,11 +120,12 @@ async function main() {
     fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
     'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
     done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: ['json', 'project', 'if-match'],
+    archive: ['json', 'project', 'all-projects'],
   };
   if (!allowed[key]) fail('Unknown command', 2);
   if (o.help) { console.log(usage); return; }
   for (const option of Object.keys(o)) if (!allowed[key]!.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
-  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
   if (arity !== undefined && p.length !== arity) fail(`Invalid arguments for ${key}`, 2);
   if (['adopt', 'draw', 'route', 'artifact replace'].includes(key) && !o['if-match']) fail('--if-match is required', 2);
   if (key === 'draw' && !o.file) fail('Draw requires --file', 2);
@@ -142,6 +145,7 @@ async function main() {
     const app = new Shortbow();
     if (key === 'quiver add') result = app.capture(text!, o);
     else if (key === 'quiver list') result = app.list(o, !!o['all-projects']);
+    else if (key === 'archive') result = app.archive(o, !!o['all-projects']);
     else if (key === 'nock') result = app.load(p[0]!, o);
     else if (key === 'project link') result = app.link(p[0]!, !!o.replace);
     else if (key === 'quest') {
@@ -174,6 +178,7 @@ async function main() {
     console.log(`${task.id} ${task.path}`);
     if (task.warning) console.error(task.warning);
   }
+  else if (key === 'archive' && Array.isArray(result) && result.length === 0) console.log('No completed tasks to archive.');
   else if (Array.isArray(result)) for (const row of result) console.log(`${row.name ?? row.id ?? 'pending'} ${row.path}`);
   else { const r = result as Record<string, unknown>; console.log(r.path ?? JSON.stringify(result)); if (r.warning) console.error(r.warning); }
 }
