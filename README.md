@@ -65,20 +65,24 @@ Pi's default user skills directory is `~/.pi/agent/skills`. If your setup loads 
 
 For another Agent Skills consumer, link or copy the entire `skills/shortbow` directory into its skill location. The package has no Pi-specific instructions or external supporting files.
 
-## Configuration and repository linking
+## Configuration and local project linking
 
 Run `shortbow init` before your first command. It creates configuration with `~/shortbow` as the storage root. To use another location, run `shortbow init --work-root /absolute/path/to/vault/work`. Storage directories are created as needed when you add tasks or projects. Init refuses to overwrite an existing config.
 
 The application config is `$XDG_CONFIG_HOME/shortbow/config.json`, or `~/.config/shortbow/config.json` when XDG_CONFIG_HOME is unset. It contains absolute `work_root` and optional `default_project`. Create a project, then select it with `config set --default-project shortbow`. `config set --work-root <absolute-path>` changes storage; either setter preserves unrelated keys. `config show --json` reports its exact path, work root, and selected default, null when unset. Old Pi configs are never consulted. Project-scoped commands without an explicit selection or local binding require a usable configured default.
 
-From a Git checkout (including a linked worktree or a nested directory):
+From a local project root or any directory beneath it:
 
 ```sh
 bun run shortbow -- project link foobar --json
 bun run shortbow -- project link other --replace --json
 ```
 
-The selected project must already exist and have a prefix. Linking writes the actual Git root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several repos may use the same project. No global repository registry, commit, or remote operation is involved.
+A local root has a Git checkout marker `.git`, a `.jj` directory, or a `.shortbow.json` binding file. Discovery walks upward and stops at the nearest root, including Git linked worktrees. It never reads an enclosing root's binding across that boundary. An unbound root uses the configured default. Jujutsu-only and binding-only roots work without Git installed.
+
+The selected project must already exist and have a prefix. Linking writes the nearest local root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several local roots may use the same project. Plain unmarked directories cannot be linked. For a project without version control, explicitly create its `.shortbow.json` with the binding above, then run commands from that directory or beneath it. No global repository registry, commit, or remote operation is involved.
+
+Root markers must not be symlinks, including dangling links. `.jj` must be a directory; `.shortbow.json` must be a regular file with a valid binding. `.git` must be a valid checkout directory or linked-worktree file, verified with read-only Git discovery. Unsafe marker types, malformed Git metadata, and invalid or broken bindings fail at that boundary rather than searching farther up or using the default. Explicit project selectors bypass discovery. Jujutsu metadata contents are not inspected.
 
 ## Project bootstrap
 
@@ -90,7 +94,7 @@ shortbow quest "Project Name" --project custom-id --prefix PN --json
 
 This creates `projects/shortbow/PROJECT.md`, sibling `tasks.base`, and empty `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. The embedded brief includes outcome, milestones, constraints, repository context, and completion criteria.
 
-Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the current Git root, including from nested directories. Without it, quest leaves repository bindings alone. Conflicting bindings require `project link <id> --replace`; invalid markers and missing repositories fail before project creation.
+Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the nearest local root, including from nested directories. Without it, quest leaves local bindings alone. Conflicting bindings require `project link <id> --replace`; invalid markers and missing local roots fail before project creation.
 
 JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
 
@@ -184,7 +188,7 @@ bun run shortbow -- route T-ID --project foo --if-match HASH --json
 
 Square brackets and parentheses above describe alternatives; do not type them literally.
 
-Project-scoped commands resolve explicit `--project` or supported `--all-projects` first, then the current Git root's binding, then configured `default_project`. Explicit selectors bypass binding and default for that invocation. A missing binding may fall back to the default; a present malformed, unreadable, or broken binding fails. Invalid or repeated selectors and missing option values fail too. Capture never saves elsewhere with a routing warning and never plans or executes the thought.
+Project-scoped commands resolve explicit `--project` or supported `--all-projects` first, then the nearest local root's binding, then configured `default_project`. Explicit selectors bypass binding and default for that invocation. A missing binding may fall back to the default; a present malformed, unreadable, or broken binding fails. Invalid or repeated selectors and missing option values fail too. Capture never saves elsewhere with a routing warning and never plans or executes the thought.
 
 Every selected project must exist, whether selected explicitly, by binding, or by default. Prefix requirements are operation-specific: capture, route destinations, and repository linking require a registered prefix-bearing project; reads do not require a prefix. No command creates a project implicitly except `quest`.
 

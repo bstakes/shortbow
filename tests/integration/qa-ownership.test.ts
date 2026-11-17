@@ -102,6 +102,7 @@ for (const linked of [false, true]) for (const sibling of ['conflicting', 'absen
   else if (sibling === 'absent') expect(existsSync(trimmed)).toBe(false);
 });
 for (const output of ['relative\n', '/missing-terminator', '\n', '/somewhere\u0000\n', '/bad\xff\n']) test(`SB-F9 invalid Git output fails closed: ${JSON.stringify(output)}`, () => {
+  repo(root); // Reach Git validation at a real local boundary.
   const fake = join(root, 'bin/git'); put(fake, '#!/bin/sh\nprintf "$FAKE_ROOT"\n');
   // Executable mode is fixture-only; no Git writes are used.
   chmodSync(fake, 0o755);

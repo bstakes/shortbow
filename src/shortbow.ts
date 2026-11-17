@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, renameSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, updateText } from './notes.ts';
@@ -57,14 +57,37 @@ export function configSet(root?: string, hook?: SnapshotHook, defaultProject?: s
   else create(dirname(path), path, bytes);
   return configShow();
 }
-function gitRoot(): string | null {
-  const result = Bun.spawnSync(['git', 'rev-parse', '--show-toplevel'], { stdout: 'pipe', stderr: 'pipe' });
-  if (result.exitCode !== 0) return null;
+function gitRoot(cwd: string): string {
+  // Repository-selection environment variables must not redirect local discovery.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_') && !key.startsWith('GIT_CONFIG_')) delete env[key];
+  const result = Bun.spawnSync(['git', 'rev-parse', '--show-toplevel'], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+  if (result.exitCode !== 0) fail(`Invalid Git checkout: ${cwd}`);
   const output = decodeText(result.stdout);
   if (!output.endsWith('\n')) fail('Invalid Git root output');
   const root = output.slice(0, -1);
   if (!isAbsolute(root) || root.includes('\0')) fail('Invalid Git root output');
+  if (realpathSync(root) !== cwd) fail(`Git root does not match local boundary: ${cwd}`);
   return root;
+}
+function localRoot(): string | null {
+  let root = realpathSync(process.cwd());
+  while (true) {
+    let found = false;
+    for (const name of ['.git', '.jj', '.shortbow.json']) {
+      const path = join(root, name);
+      if (!entryExists(path)) continue;
+      const stat = lstatSync(path);
+      const validType = name === '.jj' ? stat.isDirectory() : name === '.git' ? stat.isDirectory() || stat.isFile() : stat.isFile();
+      if (stat.isSymbolicLink() || !validType) fail(`Unsafe local root marker: ${path}`);
+      found = true;
+      if (name === '.git') gitRoot(root);
+    }
+    if (found) return root;
+    const parent = dirname(root);
+    if (parent === root) return null;
+    root = parent;
+  }
 }
 // Presence is about the directory entry, including links with missing targets.
 function entryExists(path: string) {
@@ -75,7 +98,7 @@ function markerSnapshot(root: string) {
   const path = safePath(root, join(root, '.shortbow.json'));
   if (!entryExists(path)) return null;
   const bytes = readOwned(root, path);
-  const value = JSON.parse(bytes.toString());
+  const value = JSON.parse(decodeText(bytes));
   if (!value || value.version !== 1 || typeof value.project !== 'string' || !validProject(value.project)) fail('Invalid repository marker');
   return { value: value as Record<string, unknown>, hash: hash(bytes) };
 }
@@ -99,7 +122,7 @@ export class Shortbow {
     this.checkScope(scope);
     if (scope.project !== undefined) return scope.project;
     if (!repoDefault) fail('An explicit --project is required', 2);
-    const root = gitRoot();
+    const root = localRoot();
     const project = (root ? marker(root)?.project as string | undefined : undefined) ?? this.configuredDefault();
     if (!validProject(project)) fail('Invalid project ID', 2);
     return project;
@@ -536,7 +559,7 @@ export class Shortbow {
   }
   private planLink(project: string, replace: boolean) {
     if (!validProject(project)) fail('Invalid project ID', 2);
-    const root = gitRoot(); if (!root) fail('Not in a Git checkout');
+    const root = localRoot(); if (!root) fail('Not in a local project root (.git, .jj, or .shortbow.json)');
     const snapshot = markerSnapshot(root), old = snapshot?.value, path = join(root, '.shortbow.json');
     if (old && old.project !== project && !replace) fail('Conflicting project binding; use project link <project> --replace', 3);
     return () => {

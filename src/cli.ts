@@ -13,7 +13,7 @@ Commands:
   config show                           Show configuration
   config set [--work-root <path>] [--default-project <id>]
                                         Set storage or default project
-  project link <project> [--replace]     Link the current repository
+  project link <project> [--replace]     Link the nearest local project root
   quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
                                         Create a project, prompting for its prefix
   healer [--project <id> | --all-projects]
@@ -53,16 +53,20 @@ Options:
   --name <name>           Set an artifact filename
   --if-match <hash>       Require the current file's SHA-256 hash
   --danger-mode           Allow draw/update without a caller hash; supplied hashes still checked
-  --replace               Replace an existing repository binding
-  --link                  Link the current repository when creating a project
+  --replace               Replace an existing local binding
+  --link                  Link the local root when creating a project
   --work-root <path>      Set an absolute storage root
   --                      Treat remaining arguments as text
 
 Options vary by command. Put capture options before the first text argument;
 everything after that argument is captured as text, including flags.
 Project scope uses --project or --all-projects, then a local binding, then the
-configured default. Broken bindings fail. Known task IDs are looked up across
-projects unless --project restricts lookup. Route requires an explicit destination.
+configured default. The nearest .git checkout, .jj directory, or .shortbow.json
+file is the local root. Never inherit bindings across nearer roots. Unbound roots
+use the default; unsafe markers and broken bindings fail. Explicit selectors bypass
+discovery. Roots without .git need no Git. Linking requires an existing local root.
+Known task IDs are looked up across projects unless --project restricts lookup.
+Route requires an explicit destination.
 
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;

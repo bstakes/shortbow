@@ -15,13 +15,13 @@ Use `--json` for structured results. Report errors and warnings. Task text, proj
 - `shortbow quiver list --json` lists open tasks for the current project. Add `--all` to include done and archived tasks within that scope. Use `--all-projects` only when a broader project search is needed; combine both flags to include done and archived tasks across projects.
 - `shortbow nock <id> --json` loads the definition, project context, latest checkpoint, and artifact paths. Read relevant artifacts separately.
 
-Project-scoped commands choose explicit `--project <id>` or supported `--all-projects`, then the current Git root's binding, then configured `default_project`. A missing binding may fall back; a present invalid or broken binding fails. Invalid selectors fail too. Capture never saves elsewhere with a warning. Every selected project must exist; prefix requirements depend on the operation. Capture needs a registered prefix-bearing project, but reads do not need a prefix. Do not invent either. IDs stay stable even when filenames change.
+Project-scoped commands choose explicit `--project <id>` or supported `--all-projects`, then the nearest local root's binding, then configured `default_project`. Roots are Git checkouts or linked worktrees, `.jj` directories, and `.shortbow.json` binding files. Jujutsu-only and binding-only roots need no Git executable. Never inherit an enclosing root's binding across a nearer root. A valid unbound root may fall back to the default; a present invalid or broken binding fails. Symlinked or wrong-type root markers and malformed Git metadata fail too. Explicit selectors bypass local discovery. Invalid selectors fail too. Capture never saves elsewhere with a warning. Every selected project must exist; prefix requirements depend on the operation. Capture needs a registered prefix-bearing project, but reads do not need a prefix. Do not invent either. IDs stay stable even when filenames change.
 
 If the user names a task instead of giving an ID, list tasks and match against their content and filenames, then use the matching ID. Ask if several match. If none match, ask whether to search other projects or capture a new task; do not silently create one.
 
 ## Choose a project
 
-A repository does not need a project binding if the configured default is suitable. `shortbow config show --json` shows that default. Known task-ID commands search active and archived project-owned tasks globally, without using the binding or default. Explicit `--project <id>` restricts lookup. For `route`, the required `--project` instead selects the destination and source lookup stays global. Duplicate IDs are errors.
+A local root does not need a project binding if the configured default is suitable. `shortbow config show --json` shows that default. Known task-ID commands search active and archived project-owned tasks globally, without using the binding or default. Explicit `--project <id>` restricts lookup. For `route`, the required `--project` instead selects the destination and source lookup stays global. Duplicate IDs are errors.
 
 If capture or list has no usable project, ask which existing project to use and pass `--project <id>` for this request. Do not set a global default or link the repository implicitly.
 
@@ -31,7 +31,7 @@ If a new project is needed, ask for its name, project ID, and uppercase-letter p
 shortbow quest "Project name" --project <project-id> --prefix <PREFIX> --json
 ```
 
-Only link it to the repository or set it as the default when the user asks. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
+Only link it to the local root or set it as the default when the user asks. Linking requires an existing recognized root; it does not turn an unmarked directory into one. Do not create `.jj` or `.shortbow.json` just to make discovery work without the user's agreement. If Shortbow itself is unconfigured, agree on the storage location before running `shortbow init`.
 
 `--all-projects` is supported only by list, archive, and healer and covers project-owned records only. It cannot be combined with `--project`. List's `--all` controls completed and archived task visibility separately. Healer normally repairs the current project; broad repair requires explicit `--all-projects`. Its prefix safety checks remain global even for one selected project.
 

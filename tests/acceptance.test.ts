@@ -87,6 +87,34 @@ prefix: ${prefix}
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+describe("local project root discovery", () => {
+  test("a marker-only local root resolves from nested directories without Git", () => {
+    const task = capture("Marker-only task", ["--project", "foo"]);
+    const local = join(root, "local-project");
+    put(join(local, ".shortbow.json"), JSON.stringify({ version: 1, project: "foo" }));
+    const nested = join(local, "src/deep");
+    mkdirSync(nested, { recursive: true });
+    env.PATH = join(root, "no-executables");
+    expect(json<Task[]>(["quiver", "list"], nested).map(item => item.id)).toEqual([task.id]);
+  });
+  test("an unbound Jujutsu root blocks a parent binding and can be linked without Git", () => {
+    const local = join(root, "outer");
+    put(join(local, ".shortbow.json"), JSON.stringify({ version: 1, project: "foo" }));
+    const inner = join(local, "inner");
+    mkdirSync(join(inner, ".jj"), { recursive: true });
+    const nested = join(inner, "src/deep");
+    mkdirSync(nested, { recursive: true });
+    const inbox = capture("Default task");
+    const bar = capture("Linked local task", ["--project", "bar"]);
+    env.PATH = join(root, "no-executables");
+    expect(json<Task[]>(["list"], nested).map(item => item.id)).toEqual([inbox.id]);
+    json(["project", "link", "bar"], nested);
+    expect(JSON.parse(text(join(inner, ".shortbow.json"))).project).toBe("bar");
+    expect(JSON.parse(text(join(local, ".shortbow.json"))).project).toBe("foo");
+    expect(json<Task[]>(["list"], nested).map(item => item.id)).toEqual([bar.id]);
+  });
+});
+
 describe("usage help", () => {
   test("global, group, command and alias help work without configuration or writes", () => {
     rmSync(work, { recursive: true });
@@ -217,16 +245,17 @@ describe("stage1 configuration, capture and discovery", () => {
     expect(text(existing)).toBe("Mobile note\n");
     expect(lstatSync(join(dir, "Link.md")).isSymbolicLink()).toBe(true);
   });
-  test("repo-default capture from a nested directory uses only the root marker", () => {
+  test("nested capture uses the nearest local marker instead of the enclosing Git binding", () => {
     const dir = repo();
     const nested = join(dir, "src/nested");
     mkdirSync(nested, { recursive: true });
-    put(join(dir, "src/.shortbow.json"), '{"version":1,"project":"wrong"}');
+    put(join(dir, "src/.shortbow.json"), '{"version":1,"project":"bar"}');
     const result = run(["capture", "--json", "Add preview"], nested);
     expect(result.code, result.stderr).toBe(0);
     const task = JSON.parse(result.stdout) as Task;
-    expect(task.project).toBe("foobar");
-    expect(dirname(task.path)).toBe(join(work, "projects/foobar/tasks"));
+    expect(task.project).toBe("bar");
+    expect(dirname(task.path)).toBe(join(work, "projects/bar/tasks"));
+    expect(JSON.parse(text(join(dir, ".shortbow.json"))).project).toBe("foobar");
     expect(text(task.path)).toContain("Add preview");
     expect(task.hash).toBe(hash(readFileSync(task.path)));
     expect(existsSync(join(dirname(task.path), task.id))).toBe(false);
@@ -614,15 +643,16 @@ describe("capture-first contract", () => {
 
 
 describe("quiver and task-work commands", () => {
-  test("quiver list uses the root marker, explicit project, or configured default", () => {
+  test("quiver list uses the nearest local marker, explicit project, or configured default", () => {
     const dir = repo("quiver-repo", "foo"), nested = join(dir, "src/nested");
     mkdirSync(nested, { recursive: true });
-    put(join(dir, "src/.shortbow.json"), '{"version":1,"project":"wrong"}');
+    put(join(dir, "src/.shortbow.json"), '{"version":1,"project":"bar"}');
     const foo = capture("Foo task", ["--project", "foo"]);
     const bar = capture("Bar task", ["--project", "bar"]);
     const general = capture("Default task");
-    expect(json<Task[]>(["quiver", "list"], nested).map(t => t.id)).toEqual([foo.id]);
-    expect(json<Task[]>(["quiver", "list", "--project", "bar"], nested).map(t => t.id)).toEqual([bar.id]);
+    expect(json<Task[]>(["quiver", "list"], nested).map(t => t.id)).toEqual([bar.id]);
+    expect(json<Task[]>(["quiver", "list"], dir).map(t => t.id)).toEqual([foo.id]);
+    expect(json<Task[]>(["quiver", "list", "--project", "foo"], nested).map(t => t.id)).toEqual([foo.id]);
     expect(json<Task[]>(["quiver", "list"], root).map(t => t.id)).toEqual([general.id]);
     expect(json<Task[]>(["list"], nested)).toEqual(json<Task[]>(["quiver", "list"], nested));
   });
@@ -794,10 +824,10 @@ describe("quest project bootstrap", () => {
       expect(existsSync(work)).toBe(false);
     }
   });
-  test("quest --link requires a repository and rejects unrelated commands", () => {
+  test("quest --link requires a local root and rejects unrelated commands", () => {
     rmSync(work, { recursive: true });
     const result = failure(["quest", "No Repo", "--prefix", "NR", "--link"], 1);
-    expect(result.stderr).toContain("Not in a Git checkout");
+    expect(result.stderr).toContain("Not in a local project root");
     expect(existsSync(work)).toBe(false);
     failure(["quiver", "list", "--link"], 2);
   });
