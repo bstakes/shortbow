@@ -31,7 +31,7 @@ test('healer repairs old project folders, preserves exact content, and is idempo
   const artifact = Buffer.from([0, 255, 128]);
   put(folder('old', 'tasks/T-OLD00001/evidence.bin'), artifact);
   const result = app.healer({ project: 'old' });
-  expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive'), folder('old', 'tasks.base')], issues: [] }]);
+  expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive'), folder('old', 'tasks.base')], renamed: [], issues: [] }]);
   expect(readFileSync(brief('old'))).toEqual(content);
   expect(readFileSync(folder('old', 'tasks/mobile.md'))).toEqual(task);
   expect(readFileSync(folder('old', 'tasks/T-OLD00001/evidence.bin'))).toEqual(artifact);
@@ -174,4 +174,81 @@ test('healer rejects invalid options and scopes without writes', () => {
     expect(result.stdout.toString()).toBe('');
   }
   expect(existsSync(folder('one', 'tasks'))).toBe(false);
+});
+
+
+test('healer conforms active, archived and pending filenames while preserving identity and support', () => {
+  app.quest('One', 'one', false, 'ON');
+  app.quest('Two', 'two', false, 'TW');
+  const content = '---\r\nkind: task\r\nid: T-ON00001\r\ndone: false\r\n---\r\n# Keep my text\r\n';
+  put(folder('one', 'tasks/Readable Task.md'), content);
+  put(folder('one', 'tasks/T-ON00001/resume.md'), 'Checkpoint');
+  put(folder('one', 'tasks/T-ON00001/Some Evidence.md'), 'Artifact');
+  put(folder('one', 'archive/Old Task.md'), '---\ndone: true\n---\nArchived mobile note');
+  put(folder('one', 'tasks/T-ON00002.md'), '---\nkind: task\nid: T-ON00002\ndone: false\n---\nID filename');
+  put(folder('two', 'tasks/Other Task.md'), 'Other project');
+  put(folder('one', 'tasks/Reference Note.md'), '---\nkind: reference\n---\nReference');
+  const report = app.healer({ project: 'one' })[0]!;
+  expect(report.issues).toEqual([]);
+  expect(report.renamed).toHaveLength(3);
+  expect(readFileSync(folder('one', 'tasks/readable-task.md'), 'utf8')).toBe(content);
+  expect(readdirSync(folder('one', 'tasks'))).toContain('t-on00002.md');
+  expect(app.load('T-ON00001').checkpoint_content).toBe('Checkpoint');
+  expect(app.load('T-ON00001').artifacts).toEqual([folder('one', 'tasks/T-ON00001/Some Evidence.md')]);
+  expect(existsSync(folder('one', 'archive/old-task.md'))).toBe(true);
+  expect(existsSync(folder('one', 'tasks/Reference Note.md'))).toBe(true);
+  expect(existsSync(folder('two', 'tasks/Other Task.md'))).toBe(true);
+  expect(app.healer({ project: 'one' })[0]).toMatchObject({ renamed: [], issues: [] });
+  expect(app.healer({}, true).find(report => report.project === 'two')!.renamed).toHaveLength(1);
+});
+
+test('healer reports all converging names without choosing a collision winner', () => {
+  app.quest('One', 'one', false, 'ON');
+  for (const name of ['Same Task.md', 'same_task.md']) put(folder('one', `tasks/${name}`), name);
+  const report = app.healer({ project: 'one' })[0]!;
+  expect(report.renamed).toEqual([]);
+  expect(report.issues).toHaveLength(2);
+  for (const name of ['Same Task.md', 'same_task.md']) expect(readFileSync(folder('one', `tasks/${name}`), 'utf8')).toBe(name);
+});
+
+test('healer refuses occupied destinations, unsafe entries and empty normalized names', () => {
+  app.quest('One', 'one', false, 'ON');
+  put(folder('one', 'tasks/Existing Task.md'), 'Keep source');
+  put(folder('one', 'tasks/existing-task.md'), 'Keep destination');
+  put(folder('one', 'tasks/Directory Task.md'), 'Keep source too');
+  mkdirSync(folder('one', 'tasks/directory-task.md'));
+  put(folder('one', 'tasks/!!!.md'), 'No usable name');
+  put(folder('one', 'tasks/Broken Task.md'), '---\ndone: invalid\n---\nKeep malformed');
+  symlinkSync(folder('one', 'tasks/Existing Task.md'), folder('one', 'tasks/Linked Task.md'));
+  const result = run(['--project', 'one', '--json']);
+  expect(result.exitCode).toBe(1);
+  const report = JSON.parse(result.stdout.toString())[0];
+  expect(report.renamed).toEqual([]);
+  expect(report.issues).toHaveLength(5);
+  expect(readFileSync(folder('one', 'tasks/Existing Task.md'), 'utf8')).toBe('Keep source');
+  expect(readFileSync(folder('one', 'tasks/existing-task.md'), 'utf8')).toBe('Keep destination');
+});
+
+test('healer does not rename definitions owned by pending move journals', () => {
+  app.quest('One', 'one', false, 'ON');
+  app.quest('Two', 'two', false, 'TW');
+  const path = folder('one', 'tasks/Keep Name.md');
+  put(path, '---\nkind: task\nid: T-ON00001\ndone: false\n---\nKeep');
+  const task = app.load('T-ON00001');
+  expect(() => app.route(task.id!, { project: 'two' }, task.hash, boundary => {
+    if (boundary === 'journal-saved') throw new Error('Interrupted');
+  })).toThrow('Interrupted');
+  const report = app.healer({ project: 'one' })[0]!;
+  expect(report.renamed).toEqual([]);
+  expect(report.issues.join(' ')).toContain('Pending route journal');
+  expect(existsSync(path)).toBe(true);
+  expect(app.route(task.id!, { project: 'two' }, task.hash).id).toBe(task.id);
+});
+
+test('human healer output reports renamed paths', () => {
+  app.quest('One', 'one', false, 'ON');
+  put(folder('one', 'tasks/Human Title.md'), 'Capture');
+  const result = run(['--project', 'one']);
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toContain(`renamed ${folder('one', 'tasks/Human Title.md')} -> ${folder('one', 'tasks/human-title.md')}`);
 });

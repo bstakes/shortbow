@@ -6,6 +6,7 @@ import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safeP
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix, validateProjectTemplate, type ProjectTemplate } from './project.ts';
 import { tasksBase } from './tasks-base.ts';
+import { healTaskFilenames, taskFilename } from './task-filenames.ts';
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
@@ -246,7 +247,7 @@ export class Shortbow {
     const names = supportContainer(this.root, projectsPath) ? readdirSync(projectsPath).sort() : [];
     // Inspect all briefs before repairs so duplicate prefixes cannot be hidden by scope.
     const reports = names.map(project => {
-      const report = { project, path: join(projectsPath, project), created: [] as string[], issues: [] as string[] };
+      const report = { project, path: join(projectsPath, project), created: [] as string[], renamed: [] as { from: string; to: string }[], issues: [] as string[] };
       let prefix: string | undefined;
       try {
         if (!validProject(project)) fail('Noncanonical project ID; choose a lowercase ID manually');
@@ -278,24 +279,19 @@ export class Shortbow {
         const missingBase = !entryExists(base);
         for (const path of missing) { ensure(this.root, path); report.created.push(path); }
         if (missingBase) { create(this.root, base, tasksBase); report.created.push(base); }
+        for (const folder of folders) healTaskFilenames(this.root, folder, report);
       } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
     }
     return selected.map(({ report }) => report);
   }
   capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
-    let filename = scope.filename;
-    if (filename !== undefined) {
-      if (!filename.trim() || filename.startsWith('.') || /[/\\\x00-\x1f\x7f]/.test(filename) || (extname(filename) !== '' && extname(filename) !== '.md')) {
-        fail('Task filename must be a single visible name with an optional .md extension', 2);
-      }
-      if (!filename.endsWith('.md')) filename += '.md';
-    }
+    const filename = scope.filename === undefined ? undefined : taskFilename(scope.filename);
     const project = this.destination(scope);
     const folder = this.prepare(project);
     if (filename !== undefined && entryExists(join(folder, filename))) fail(`Destination already exists: ${join(folder, filename)}`, 3);
     const id = this.allocateTaskId(project);
-    const path = join(folder, filename ?? `${id}.md`);
+    const path = join(folder, filename ?? taskFilename(id));
     create(this.root, path, captured(text, id));
     return this.readTask(path, project)!;
   }
@@ -307,7 +303,7 @@ export class Shortbow {
       const folders = [this.folder(project), this.folder(project, true)];
       // Archived definitions and orphan support still own their namespace.
       const names = folders.flatMap(folder => existsSync(folder) ? readdirSync(folder).map(name => name.replace(/\.md$/, '')) : []);
-      return [...names, ...this.identityTasks(project).flatMap(task => task.id === null ? [] : [task.id])];
+      return [...names.map(name => /^t-[a-z]+\d{5}$/.test(name) ? name.toUpperCase() : name), ...this.identityTasks(project).flatMap(task => task.id === null ? [] : [task.id])];
     });
     const id = reserveTaskId(this.root, prefix, ids);
     // Discovery skips malformed notes, but they must not silently donate an ID.

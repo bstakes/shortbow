@@ -80,11 +80,11 @@ test('archived tasks route into the destination archive and can reopen there', (
   const task = app.complete(original.id!, true, original.hash);
   app.checkpoint(task.id!, Buffer.from('Written while archived'), undefined);
   const moved = app.route(task.id!, { project: 'two' }, task.hash);
-  expect(moved.path).toBe(join(root, 'projects/two/archive/Readable.md'));
+  expect(moved.path).toBe(join(root, 'projects/two/archive/readable.md'));
   expect(moved.hash).toBe(task.hash);
   expect(text(moved.checkpoint_path!)).toBe('Written while archived');
   expect(app.list({ project: 'two' })).toEqual([]);
-  expect(app.complete(task.id!, false, moved.hash).path).toBe(join(root, 'projects/two/tasks/Readable.md'));
+  expect(app.complete(task.id!, false, moved.hash).path).toBe(join(root, 'projects/two/tasks/readable.md'));
 });
 
 test('archived imported identities and orphan support paths prevent ID reuse', () => {

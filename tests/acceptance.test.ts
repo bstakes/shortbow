@@ -154,9 +154,9 @@ describe("stage1 configuration, capture and discovery", () => {
     const source = join(root, "thought.txt");
     put(source, "File thought");
     const inputs = [
-      { args: ["Text thought"], filename: "T-IN00001.md" },
-      { args: ["--filename", "Readable task", "--stdin"], stdin: "Stdin thought", filename: "Readable task.md" },
-      { args: ["--filename", "From file.md", "--file", source], filename: "From file.md" },
+      { args: ["Text thought"], filename: "t-in00001.md" },
+      { args: ["--filename", "Readable task", "--stdin"], stdin: "Stdin thought", filename: "readable-task.md" },
+      { args: ["--filename", "From file.md", "--file", source], filename: "from-file.md" },
     ];
     for (const [index, input] of inputs.entries()) {
       const id = `T-IN${String(index + 1).padStart(5, "0")}`;
@@ -189,7 +189,7 @@ describe("stage1 configuration, capture and discovery", () => {
     const result = run(["quiver", "add", "--json", "--filename", "Preview import.md", "Add a preview"]);
     expect(result.code, result.stderr).toBe(0);
     const task = JSON.parse(result.stdout) as Task;
-    expect(basename(task.path)).toBe("Preview import.md");
+    expect(basename(task.path)).toBe("preview-import.md");
     expect(task.id).toBe("T-IN00001");
     expect(text(task.path)).toContain("Add a preview");
     expect(show(task).path).toBe(task.path);
@@ -197,21 +197,21 @@ describe("stage1 configuration, capture and discovery", () => {
     json(["checkpoint", task.id, "--stdin"], root, "Resume here");
     expect(show(task).checkpoint_path).toBe(support(task, "resume.md"));
     const routed = json(["route", task.id, "--project", "target", "--if-match", task.hash]);
-    expect(basename(routed.path)).toBe("Preview import.md");
+    expect(basename(routed.path)).toBe("preview-import.md");
     expect(json(["done", task.id]).done).toBe(true);
-    expect(basename(capture().path)).toBe("T-IN00002.md");
+    expect(basename(capture().path)).toBe("t-in00002.md");
   });
 
   test("filename supports stdin, file input and the capture alias", () => {
     const stdin = json(["capture", "--filename", "調査 notes", "--stdin"], root, "Research");
-    expect(basename(stdin.path)).toBe("調査 notes.md");
+    expect(basename(stdin.path)).toBe("調査-notes.md");
     const source = join(root, "thought.txt");
     put(source, "File capture");
     const file = json(["quiver", "add", "--filename", "From file.md", "--file", source]);
-    expect(basename(file.path)).toBe("From file.md");
+    expect(basename(file.path)).toBe("from-file.md");
     expect(text(file.path)).toContain("File capture");
     const literal = capture("Literal --filename untouched.md");
-    expect(basename(literal.path)).toBe(`${literal.id}.md`);
+    expect(basename(literal.path)).toBe(`${literal.id.toLowerCase()}.md`);
     expect(text(literal.path)).toContain("Literal --filename untouched.md");
   });
 
@@ -234,17 +234,17 @@ describe("stage1 configuration, capture and discovery", () => {
 
   test("named captures never overwrite existing files, directories or symlinks", () => {
     const dir = join(work, "projects/inbox/tasks");
-    const existing = join(dir, "Existing.md");
+    const existing = join(dir, "existing.md");
     put(existing, "Mobile note\n");
-    mkdirSync(join(dir, "Directory.md"));
-    symlinkSync(existing, join(dir, "Link.md"));
+    mkdirSync(join(dir, "directory.md"));
+    symlinkSync(existing, join(dir, "link.md"));
     for (const filename of ["Existing.md", "Directory.md", "Link.md"]) {
       const result = run(["capture", "--json", "--filename", filename, "New thought"]);
       expect(result.code, result.stderr).toBe(3);
       expect(result.stdout).toBe("");
     }
     expect(text(existing)).toBe("Mobile note\n");
-    expect(lstatSync(join(dir, "Link.md")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(dir, "link.md")).isSymbolicLink()).toBe(true);
   });
   test("nested capture uses the nearest local marker instead of the enclosing Git binding", () => {
     const dir = repo();

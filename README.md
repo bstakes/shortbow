@@ -120,11 +120,11 @@ shortbow healer --project shortbow --json
 shortbow healer --all-projects --json    # explicitly repair every project
 ```
 
-Healer brings existing projects up to the current structure by creating missing `tasks/` and `archive/` folders and `tasks.base`. It preserves briefs and task contents, and repeating it is safe. It does not move completed tasks, rewrite briefs to match a template, convert historical uppercase layouts, or rebuild prefix/ID reservations.
+Healer creates missing `tasks/` and `archive/` folders and `tasks.base`, then conforms existing task filenames to kebab-case in both folders. It includes pending mobile captures but skips explicit non-task notes and nested support files. It preserves definition bytes, IDs, and support folders. Collisions, malformed notes, and names without letters or numbers require manual resolution. Other filenames can still be repaired. Pending move journals block renaming their tasks until recovery. Healer does not archive completed tasks, rewrite briefs, convert uppercase project layouts, or rebuild prefix/ID reservations.
 
 Missing or ambiguous metadata, duplicate prefixes, conflicting prefix claims, and unsafe paths are reported for manual resolution without changing that project. Other selected projects can still be repaired. Use `quest ... --prefix <PREFIX>` to explicitly assign a missing prefix. Healer resolves the current project like other project-scoped commands; only `--all-projects` requests broad repair. It still checks all project briefs and permanent prefix claims for conflicts, even when repairing one project.
 
-JSON output is an array of `{ project, path, created, issues }`. Exit 1 means issues remain, with the report still returned; exit 0 means all selected projects are up to date after repair. An empty array in all-project mode means no projects were found. Earlier repairs remain if a later operation fails.
+JSON output is an array of `{ project, path, created, renamed, issues }`; `renamed` lists `{ from, to }` paths. Exit 1 means issues remain, with the report still returned; exit 0 means all selected projects are up to date after repair. An empty array in all-project mode means no projects were found. Earlier repairs remain if a later operation fails. An interrupted filename repair can leave both names; resolve the reported collision manually. Markdown links are not rewritten.
 
 ## Storage
 
@@ -133,7 +133,7 @@ Relative to `work_root`:
 ```text
 projects/shortbow/PROJECT.md
 projects/shortbow/tasks.base         # Obsidian task tables, safe to customize
-projects/shortbow/tasks/T-SB00001.md  # authoritative definition
+projects/shortbow/tasks/t-sb00001.md  # authoritative definition
 projects/shortbow/tasks/T-SB00001/   # optional support folder
   resume.md                          # current checkpoint only
   research.md                        # example artifact
@@ -142,7 +142,7 @@ projects/shortbow/archive/          # completed definitions and their support fo
 .shortbow/task-ids/T-SB00001         # permanent ID reservation
 ```
 
-Project directories use lowercase IDs; support folders use the exact task ID. Capture creates only the definition and its ID reservation, without an empty planning form or support folder. Flat definitions let mobile notes stay in place. Titles can change independently of IDs and filenames.
+Project directories use lowercase IDs; support folders use the exact task ID. Capture creates only the definition and its ID reservation, without an empty planning form or support folder. The kebab-case filename stem is the default Obsidian title. Renaming it does not change the task ID or task text.
 
 Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`. Other prefixes start independently at `00001`. Capture uses the resolved project's properties; adoption uses its containing project. Existing GUID and numeric IDs remain valid. Routing preserves the ID and original prefix even when the task changes projects. Matching-prefix task IDs, occupied paths, and permanent reservations prevent reuse, including archived tasks and after deletion or restart. Keep `.shortbow/prefixes/` and `.shortbow/task-ids/` when backing up or moving storage. Failed saves can leave gaps. Exhaustion fails for that prefix without wrapping. Exclusive claims and reservations coordinate local CLI processes, not independent syncing devices.
 
@@ -155,7 +155,7 @@ Each data command supports `--json`: one JSON value on stdout, diagnostics on st
 - `quiver list` shows open tasks using an explicit project, the repository marker, or configured default, in that order. Add `--all` to include completed tasks and archived definitions within that scope. `--all-projects` expands the scope to every project, but still shows only open tasks unless combined with `--all`.
 - `archive` sweeps completed notes from project `tasks/` into sibling `archive/` directories.
 - `quest "Project Name"` bootstraps a project from the project brief template.
-- `healer` repairs missing project directories and reports problems requiring a decision.
+- `healer` repairs missing project storage, conforms task filenames to kebab-case, and reports problems requiring a decision.
 - `quiver add` captures a thought without planning it.
 - `nock` loads a task's definition, project context, latest checkpoint, and artifact list for work.
 - `draw` saves a preparation brief that clarifies the intended outcome, defines what done means, and sketches an approach where needed.
@@ -163,7 +163,7 @@ Each data command supports `--json`: one JSON value on stdout, diagnostics on st
 
 Existing names remain aliases: `list` for `quiver list`, `capture` for `quiver add`, `show` for `nock`, `update` for `draw`, and `artifact add` for `fletch`. Other commands are unchanged.
 
-Use `quiver add --filename "Import preview.md" "Add a preview before importing"` to give a task a readable filename in Obsidian. The `.md` extension is optional. Without the flag, the filename remains `<id>.md`. Supply a single visible filename, not a path; blank names, control characters, and extensions other than `.md` are rejected. Existing files are never overwritten. IDs and support folders stay unchanged, and all task commands still use the stable ID. The flag also works with `--stdin`, `--file`, and the `capture` alias.
+Use `quiver add --filename "Import preview.md" "Add a preview before importing"` to save `import-preview.md`, with the matching default Obsidian title `import-preview`. The `.md` extension is optional. Names become lowercase kebab-case, with camel-case boundaries split, accents removed, and punctuation or whitespace replaced by hyphens. Non-Latin letters and numbers remain. Without the flag, the filename uses the lowercase task ID, such as `t-sb00001.md`. Supply a single visible filename, not a path; blank names, leading dots, control characters, names without letters or numbers, and extensions other than `.md` are rejected. Normalized destinations are never overwritten. IDs, support folders, and task text stay unchanged. The flag also works with `--stdin`, `--file`, and the `capture` alias.
 
 ```sh
 bun run shortbow -- quest "Project Name" --prefix PN [--project custom-id] --json

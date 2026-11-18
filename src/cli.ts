@@ -52,7 +52,7 @@ Options:
   --all                   Include done and archived tasks when listing
   --stdin                 Read input from stdin
   --file <path>           Read input from a file
-  --filename <name>       Set a task filename, with optional .md extension
+  --filename <name>       Set a kebab-case task filename, optional .md
   --name <name>           Set an artifact filename
   --if-match <hash>       Require the current file's SHA-256 hash
   --danger-mode           Allow draw/update without a caller hash; supplied hashes still checked
@@ -198,7 +198,8 @@ async function main() {
     const reports = result as ReturnType<Shortbow['healer']>;
     if (!reports.length) console.log('No projects to heal.');
     for (const report of reports) {
-      console.log(`${report.project}: ${report.created.length ? `created ${report.created.join(', ')}` : report.issues.length ? 'needs attention' : 'up to date'}`);
+      console.log(`${report.project}: ${report.created.length ? `created ${report.created.join(', ')}` : report.issues.length ? 'needs attention' : report.renamed.length ? 'repaired task filenames' : 'up to date'}`);
+      for (const move of report.renamed) console.log(`${report.project}: renamed ${move.from} -> ${move.to}`);
       for (const issue of report.issues) console.error(`${report.project}: ${issue}`);
     }
   }

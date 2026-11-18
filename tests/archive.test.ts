@@ -17,7 +17,7 @@ function json<T = Task & { id: string }>(args: string[]): T {
   expect(result.code, result.stderr).toBe(0);
   return JSON.parse(result.stdout);
 }
-function capture(filename = 'Readable task.md') {
+function capture(filename = 'readable-task.md') {
   return json(['quiver', 'add', '--json', '--filename', filename, 'Keep the original capture']);
 }
 
@@ -55,7 +55,7 @@ test('done archives definition and exact support bytes, nock still reads them, r
   json(['fletch', task.id, '--file', artifact]);
   const completed = json(['done', task.id, '--if-match', task.hash]);
   const archive = join(work, 'projects/one/archive');
-  expect(completed.path).toBe(join(archive, 'Readable task.md'));
+  expect(completed.path).toBe(join(archive, 'readable-task.md'));
   expect(completed.done).toBe(true);
   expect(existsSync(task.path)).toBe(false);
   expect(existsSync(join(dirname(task.path), task.id))).toBe(false);
@@ -146,9 +146,9 @@ test('archive sweeps phone-completed and ID-less notes without adopting or rewri
   put(foreign, '---\nkind: reference\ndone: true\n---\nNot a task\n');
   const moved = json<Task[]>(['archive']);
   expect(moved.map(task => task.path).sort()).toEqual([
-    join(work, 'projects/one/archive/Readable task.md'), join(work, 'projects/one/archive/mobile.md'),
+    join(work, 'projects/one/archive/readable-task.md'), join(work, 'projects/one/archive/mobile.md'),
   ].sort());
-  expect(text(join(work, 'projects/one/archive/Readable task.md'))).toBe(completed);
+  expect(text(join(work, 'projects/one/archive/readable-task.md'))).toBe(completed);
   expect(text(join(work, 'projects/one/archive/mobile.md'))).toBe(mobileText);
   expect(existsSync(task.path)).toBe(false);
   expect(existsSync(mobile)).toBe(false);
@@ -169,7 +169,7 @@ test('archive scopes by project and supports ongoing all-project sweeps', () => 
 
 test('archive and done refuse destination collisions without changing the active definition', () => {
   const task = capture();
-  const destination = join(work, 'projects/one/archive/Readable task.md');
+  const destination = join(work, 'projects/one/archive/readable-task.md');
   put(destination, 'Unrelated archived note');
   const result = run(['done', task.id, '--json']);
   expect(result.code).not.toBe(0);
@@ -224,7 +224,7 @@ test('archive creates missing archive storage for existing projects only when ne
   expect(json<Task[]>(['archive'])).toEqual([]);
   expect(existsSync(archive)).toBe(false);
   const completed = json(['done', task.id]);
-  expect(completed.path).toBe(join(archive, 'Readable task.md'));
+  expect(completed.path).toBe(join(archive, 'readable-task.md'));
 });
 
 test('archive rejects invalid scopes and arguments without moving completed notes', () => {

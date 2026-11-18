@@ -58,6 +58,15 @@ test('orphan support folders and occupied definition filenames cannot donate the
   expect(app.capture('Next', { project: 'shortbow' }).id).toBe('T-SB00044');
 });
 
+
+test('kebab-case ID filenames still reserve their namespace without adoption', () => {
+  const { app } = fixture(); register(app);
+  const path = join(app.folder('other', true), 't-sb00043.md');
+  writeFileSync(path, 'Unadopted archive');
+  expect(app.capture('Next', { project: 'shortbow' }).id).toBe('T-SB00044');
+  expect(readFileSync(path, 'utf8')).toBe('Unadopted archive');
+});
+
 test('a malformed note claiming the next ID blocks publication rather than duplicating it', () => {
   const { app } = fixture(); register(app);
   const path = join(app.folder('other'), 'mobile.md');

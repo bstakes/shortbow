@@ -104,7 +104,7 @@ test('capturing, completing and reopening a task agrees with the Base layout', (
   app.quest('Demo', undefined, false, 'DM');
   const task = app.capture('Finish it', { project: 'demo' });
   const done = app.complete(task.id!, true, task.hash);
-  expect(done.path).toBe(join(project, 'archive', `${task.id}.md`));
+  expect(done.path).toBe(join(project, 'archive', `${task.id!.toLowerCase()}.md`));
   expect(done.done).toBe(true);
   const reopened = app.complete(task.id!, false, done.hash);
   expect(reopened.path).toBe(task.path);
