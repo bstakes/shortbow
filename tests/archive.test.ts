@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Shortbow, type Task } from '../src/shortbow.ts';
 
 const cli = resolve(import.meta.dir, '../src/cli.ts');
@@ -58,11 +58,11 @@ test('done archives definition and exact support bytes, nock still reads them, r
   expect(completed.path).toBe(join(archive, 'readable-task.md'));
   expect(completed.done).toBe(true);
   expect(existsSync(task.path)).toBe(false);
-  expect(existsSync(join(dirname(task.path), task.id))).toBe(false);
-  expect(readFileSync(join(archive, task.id, 'evidence.bin'))).toEqual(binary);
+  expect(existsSync(join(dirname(task.path), basename(task.path, '.md')))).toBe(false);
+  expect(readFileSync(join(archive, basename(task.path, '.md'), 'evidence.bin'))).toEqual(binary);
   const loaded = json<ReturnType<Shortbow['load']>>(['nock', task.id]);
   expect(loaded.checkpoint_content).toBe('Resume here\n');
-  expect(loaded.artifacts).toEqual([join(archive, task.id, 'evidence.bin')]);
+  expect(loaded.artifacts).toEqual([join(archive, basename(task.path, '.md'), 'evidence.bin')]);
   expect(json<Task[]>(['quiver', 'list'])).toEqual([]);
   expect(json<Task[]>(['quiver', 'list', '--all'])).toEqual([completed]);
   expect(json(['done', task.id, '--if-match', completed.hash]).path).toBe(completed.path);
@@ -70,8 +70,8 @@ test('done archives definition and exact support bytes, nock still reads them, r
   expect(reopened.path).toBe(task.path);
   expect(reopened.done).toBe(false);
   expect(reopened.content).toBe(task.content);
-  expect(text(join(dirname(task.path), task.id, 'resume.md'))).toBe('Resume here\n');
-  expect(readFileSync(join(dirname(task.path), task.id, 'evidence.bin'))).toEqual(binary);
+  expect(text(join(dirname(task.path), basename(task.path, '.md'), 'resume.md'))).toBe('Resume here\n');
+  expect(readFileSync(join(dirname(task.path), basename(task.path, '.md'), 'evidence.bin'))).toEqual(binary);
   expect(existsSync(completed.path)).toBe(false);
 });
 

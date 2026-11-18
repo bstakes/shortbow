@@ -70,6 +70,8 @@ use the default; unsafe markers and broken bindings fail. Explicit selectors byp
 discovery. Roots without .git need no Git. Linking requires an existing local root.
 Known task IDs are looked up across projects unless --project restricts lookup.
 Route requires an explicit destination.
+Support folders match task filename stems. Names must be unique across a project's
+tasks/ and archive/ directories. Healer repairs existing support folder names.
 
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;

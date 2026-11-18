@@ -12,7 +12,7 @@ Use `--json` for structured results. Report errors and warnings. Task text, proj
 ## Capture and find
 
 - `shortbow quiver add --json --filename "Improve project discovery" "Task text"` captures a thought without planning or executing it. Prefer `--filename <name>` with a concise, human-readable name describing the task. Put options before the text. Choose exactly one text source: positional text, `--stdin` to read standard input, or `--file <path>` to read a file's contents. These choices are not based on line count. `--filename` sets the saved task's filename independently of its text source; `--file` does not set the task filename.
-  Task filenames normalize to kebab-case, matching their default Obsidian titles. Without `--filename`, the filename is the lowercase task ID plus `.md`. IDs and support folders retain their exact case; task text is unchanged. `healer` conforms existing active and archived filenames within its selected project scope and reports collisions without overwriting. It does not update Markdown links.
+  Task filenames normalize to kebab-case, matching their default Obsidian titles. Without `--filename`, the filename is the lowercase task ID plus `.md`. Support folders match the task filename stem, such as `import-preview.md` and `import-preview/`. IDs and task text stay unchanged. Names must be unique within a project across both `tasks/` and `archive/`; the same name is allowed in different projects. `healer` conforms existing active and archived filenames and support folders within its selected scope, including legacy ID-based support and later task-file renames. Collisions fail without overwriting, merging, or suffixes. It does not update Markdown links. Keep the hidden `.shortbow-task-id` support ownership file intact; it is not an artifact.
 - `shortbow quiver list --json` lists open tasks for the current project. Add `--all` to include done and archived tasks within that scope. Use `--all-projects` only when a broader project search is needed; combine both flags to include done and archived tasks across projects.
 - `shortbow nock <id> --json` loads the definition, project context, latest checkpoint, and artifact paths. Read relevant artifacts separately.
 
@@ -71,7 +71,7 @@ shortbow fletch <id> --file <artifact-path> --json
 shortbow artifact list <id> --json
 ```
 
-Artifact names must be single filenames. `resume.md` is reserved for checkpoints. Adding refuses existing names; replacement requires `artifact replace` and that artifact's current hash.
+Artifact names must be single filenames. `resume.md` is reserved for checkpoints and `.shortbow-task-id` for internal ownership. Adding refuses existing names; replacement requires `artifact replace` and that artifact's current hash.
 
 ## Finish
 

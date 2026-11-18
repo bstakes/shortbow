@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
 import { hash } from '../../src/storage.ts';
 let root: string, app: Shortbow;
@@ -9,11 +9,14 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shortbow-boundaries-')); a
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible']) test(`SB-C1 optional support ${state}`, () => {
   app.quest('new', undefined, false, 'NW');
-  const task = app.capture('Keep', { project: 'inbox' }), support = join(dirname(task.path), task.id!);
+  const task = app.capture('Keep', { project: 'inbox' }), support = join(dirname(task.path), basename(task.path, '.md'));
   const outside = join(root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'secret.md'), 'Untouched');
   if (state === 'file') writeFileSync(support, 'Collision');
   if (state === 'symlink') symlinkSync(outside, support);
-  if (state === 'directory' || state === 'inaccessible') mkdirSync(support);
+  if (state === 'directory' || state === 'inaccessible') {
+    mkdirSync(support);
+    writeFileSync(join(support, '.shortbow-task-id'), `${task.id}\n`);
+  }
   if (state === 'inaccessible') chmodSync(support, 0);
   const diagnostic = spyOn(console, 'error').mockImplementation(() => {});
   try {
@@ -28,7 +31,7 @@ for (const state of ['missing', 'directory', 'file', 'symlink', 'inaccessible'])
       expect(() => app.checkpoint(task.id!, Buffer.from('No'), undefined)).toThrow();
       expect(() => app.artifactWrite(task.id!, 'no.md', Buffer.from('No'), false, undefined)).toThrow();
       expect(() => app.route(task.id!, { project: 'new' }, updated.hash)).toThrow();
-      expect(existsSync(join(app.root, 'projects/new/tasks', task.id!))).toBe(false);
+      expect(existsSync(join(app.root, 'projects/new/tasks', basename(task.path, '.md')))).toBe(false);
     } else {
       const done = app.complete(task.id!, true, updated.hash); expect(done.done).toBe(true);
       expect(app.route(task.id!, { project: 'new' }, done.hash).done).toBe(true);
@@ -41,7 +44,7 @@ for (const state of ['file', 'symlink']) test(`SB-C1 destination ${state} is rej
   const project = app.quest('new', undefined, false, 'NW');
   const brief = readFileSync(project.path, 'utf8');
   const task = app.capture('Keep', { project: 'inbox' }), folder = app.folder('new'); mkdirSync(folder, { recursive: true });
-  const support = join(folder, task.id!);
+  const support = join(folder, basename(task.path, '.md'));
   if (state === 'file') writeFileSync(support, 'Collision'); else symlinkSync(root, support);
   expect(() => app.route(task.id!, { project: 'new' }, task.hash)).toThrow();
   expect(readFileSync(project.path, 'utf8')).toBe(brief);

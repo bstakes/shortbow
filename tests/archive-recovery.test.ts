@@ -29,7 +29,7 @@ for (const done of [true, false]) for (const boundary of ['journal-saved', 'comp
     expect(recovered.done).toBe(done);
     expect(recovered.content).toBe(task.content.replace(`done: ${!done}`, `done: ${done}`));
     expect(text(recovered.checkpoint_path!)).toBe('Checkpoint bytes\n');
-    expect(readFileSync(join(dirname(recovered.path), task.id!, 'proof.bin'))).toEqual(Buffer.from([255, 0, 128]));
+    expect(readFileSync(join(dirname(recovered.path), basename(recovered.path, '.md'), 'proof.bin'))).toEqual(Buffer.from([255, 0, 128]));
     expect(existsSync(task.path)).toBe(false);
     expect(existsSync(journalPath(root, task.id!))).toBe(false);
   });

@@ -190,11 +190,11 @@ test('healer conforms active, archived and pending filenames while preserving id
   put(folder('one', 'tasks/Reference Note.md'), '---\nkind: reference\n---\nReference');
   const report = app.healer({ project: 'one' })[0]!;
   expect(report.issues).toEqual([]);
-  expect(report.renamed).toHaveLength(3);
+  expect(report.renamed).toHaveLength(4);
   expect(readFileSync(folder('one', 'tasks/readable-task.md'), 'utf8')).toBe(content);
   expect(readdirSync(folder('one', 'tasks'))).toContain('t-on00002.md');
   expect(app.load('T-ON00001').checkpoint_content).toBe('Checkpoint');
-  expect(app.load('T-ON00001').artifacts).toEqual([folder('one', 'tasks/T-ON00001/Some Evidence.md')]);
+  expect(app.load('T-ON00001').artifacts).toEqual([folder('one', 'tasks/readable-task/Some Evidence.md')]);
   expect(existsSync(folder('one', 'archive/old-task.md'))).toBe(true);
   expect(existsSync(folder('one', 'tasks/Reference Note.md'))).toBe(true);
   expect(existsSync(folder('two', 'tasks/Other Task.md'))).toBe(true);
@@ -224,7 +224,10 @@ test('healer refuses occupied destinations, unsafe entries and empty normalized 
   expect(result.exitCode).toBe(1);
   const report = JSON.parse(result.stdout.toString())[0];
   expect(report.renamed).toEqual([]);
-  expect(report.issues).toHaveLength(5);
+  expect(report.issues).toHaveLength(6);
+  for (const name of ['Existing Task.md', 'existing-task.md', 'Directory Task.md', '!!!.md', 'Broken Task.md', 'Linked Task.md']) {
+    expect(report.issues.join('\n')).toContain(folder('one', `tasks/${name}`));
+  }
   expect(readFileSync(folder('one', 'tasks/Existing Task.md'), 'utf8')).toBe('Keep source');
   expect(readFileSync(folder('one', 'tasks/existing-task.md'), 'utf8')).toBe('Keep destination');
 });

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
 import { hash } from '../../src/storage.ts';
 
@@ -31,7 +31,7 @@ for (const collision of ['directory', 'symlink', 'dangling symlink']) for (const
     let args: string[], cwd = root;
     const source = operation === 'route' ? app.capture('Keep source', { project: 'inbox' }) : null;
     if (source) {
-      put(join(dirname(source.path), source.id!, 'resume.md'), 'Keep support\n');
+      app.checkpoint(source.id!, Buffer.from('Keep support\n'), undefined);
       args = ['route', source.id!, '--project', 'foo', '--if-match', source.hash];
     } else if (operation === 'link') {
       cwd = join(root, 'repo');
@@ -53,7 +53,7 @@ for (const collision of ['directory', 'symlink', 'dangling symlink']) for (const
     if (collision === 'symlink') expect(readFileSync(outside, 'utf8')).toBe('Keep\n');
     if (source) {
       expect(readFileSync(source.path, 'utf8')).toBe(source.content);
-      expect(readFileSync(join(dirname(source.path), source.id!, 'resume.md'), 'utf8')).toBe('Keep support\n');
+      expect(readFileSync(join(dirname(source.path), basename(source.path, '.md'), 'resume.md'), 'utf8')).toBe('Keep support\n');
     }
   });
 }
@@ -114,7 +114,7 @@ test('SB-E3 invalid arguments stay usage errors and identity lookup stays exact'
 test('SB-E3 pending routes still block adoption and mutation', () => {
   app.quest('foo', undefined, false, 'FO');
   const task = app.capture('Keep', { project: 'inbox' });
-  put(join(dirname(task.path), task.id!, 'resume.md'), 'Keep support\n');
+  app.checkpoint(task.id!, Buffer.from('Keep support\n'), undefined);
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, boundary => { if (boundary === 'support-moved') throw Error('interruption'); })).toThrow('interruption');
   for (const args of [['adopt', task.path, '--if-match', task.hash], ['done', task.id!]]) {
     const result = cli(args); expect(result.exitCode).toBe(3); expect(result.stdout.toString()).toBe('');

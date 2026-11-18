@@ -6,7 +6,8 @@ import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safeP
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix, validateProjectTemplate, type ProjectTemplate } from './project.ts';
 import { tasksBase } from './tasks-base.ts';
-import { healTaskFilenames, taskFilename } from './task-filenames.ts';
+import { assertTaskNameAvailable, healTaskFilenames, taskFilename } from './task-filenames.ts';
+import { ensureSupportOwner, resolveSupport, supportDirectory } from './task-support.ts';
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
 
@@ -279,7 +280,7 @@ export class Shortbow {
         const missingBase = !entryExists(base);
         for (const path of missing) { ensure(this.root, path); report.created.push(path); }
         if (missingBase) { create(this.root, base, tasksBase); report.created.push(base); }
-        for (const folder of folders) healTaskFilenames(this.root, folder, report);
+        healTaskFilenames(this.root, folders, report);
       } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
     }
     return selected.map(({ report }) => report);
@@ -289,9 +290,10 @@ export class Shortbow {
     const filename = scope.filename === undefined ? undefined : taskFilename(scope.filename);
     const project = this.destination(scope);
     const folder = this.prepare(project);
-    if (filename !== undefined && entryExists(join(folder, filename))) fail(`Destination already exists: ${join(folder, filename)}`, 3);
+    if (filename !== undefined) assertTaskNameAvailable(this.root, [folder, this.folder(project, true)], filename);
     const id = this.allocateTaskId(project);
     const path = join(folder, filename ?? taskFilename(id));
+    assertTaskNameAvailable(this.root, [folder, this.folder(project, true)], basename(path));
     create(this.root, path, captured(text, id));
     return this.readTask(path, project)!;
   }
@@ -318,11 +320,13 @@ export class Shortbow {
     let checkpoint_path: string | null = null;
     const artifacts: string[] = [];
     if (info.id) {
-      const support = join(dirname(path), info.id);
+      let support = supportDirectory(path);
       try {
+        support = resolveSupport(this.root, path, info.id);
         this.ownedDirectory(support);
         if (supportContainer(this.root, support)) for (const name of readdirSync(support).sort()) {
           const file = join(support, name);
+          if (name === '.shortbow-task-id') continue;
           // Classify without following links; optional unsafe entries do not hide
           // the definition. supportPath still rejects writes through any link.
           if (!lstatSync(file).isFile()) { console.error(`${file}: Skipping non-regular support entry`); continue; }
@@ -416,6 +420,7 @@ export class Shortbow {
       if (typeof storedId !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(storedId)) fail('Invalid identity');
       guardPendingRoute(this.root, storedId);
     }
+    this.checkTaskName(path, project, storedId as string | undefined);
     const next = adoptText(note, () => this.allocateTaskId(project));
     const id = identity(parseNote(next))!.id;
     const duplicates = this.projects().flatMap(p => this.identityTasks(p, path, id!)).filter(t => t.id === id);
@@ -436,16 +441,23 @@ export class Shortbow {
     const journal = pendingRoute(this.root, id);
     if (journal) for (const move of journal.moves) for (const endpoint of [move.from, move.to]) {
       this.ownedDirectory(dirname(endpoint));
-      this.ownedDirectory(join(dirname(endpoint), id));
+      if (move.directory) this.ownedDirectory(endpoint);
+      else safePath(this.root, supportDirectory(endpoint));
+    }
+    if (journal) {
+      const definition = journal.moves[journal.moves.length - 1]!;
+      assertTaskNameAvailable(this.root, [this.folder(journal.project), this.folder(journal.project, true)],
+        basename(definition.to), journal.moves.flatMap(move => [move.from, move.to]));
     }
     return journal;
   }
   private preflightMove(task: Task, to: string) {
     this.ownedDirectory(dirname(to));
+    this.checkTaskName(to, task.project, task.id ?? undefined, task.path);
     if (entryExists(to)) fail(`Move destination collision: ${to}`, 3);
     if (task.id !== null) {
-      this.ownedDirectory(join(dirname(task.path), task.id));
-      this.ownedDirectory(join(dirname(to), task.id));
+      this.ownedDirectory(resolveSupport(this.root, task.path, task.id));
+      this.ownedDirectory(supportDirectory(to));
       preflightSupport(this.root, task.id, task.path, to);
     }
   }
@@ -505,17 +517,32 @@ export class Shortbow {
     }
     return results;
   }
+  private checkTaskName(path: string, project: string, id?: string, source = path) {
+    const support = id ? resolveSupport(this.root, source, id) : supportDirectory(source);
+    const folders = [this.folder(project), this.folder(project, true)];
+    const exclusions = folders.includes(dirname(source)) ? [source, ...(id ? [support] : [])] : [];
+    assertTaskNameAvailable(this.root, folders, basename(path), exclusions);
+  }
   supportPath(task: Task, name: string) {
     if (!name || name === '.' || name === '..' || /[/\\\\\x00-\x1f]/.test(name) || isAbsolute(name)) fail('Use a safe single filename', 2);
-    const support = this.ownedDirectory(join(dirname(task.path), task.id!));
+    if (name.toLowerCase() === '.shortbow-task-id') fail('Reserved support filename', 2);
+    this.checkTaskName(task.path, task.project, task.id!);
+    const support = this.ownedDirectory(resolveSupport(this.root, task.path, task.id!));
     supportContainer(this.root, support);
     return safePath(this.root, join(support, name));
   }
   checkpoint(id: string, bytes: Uint8Array, expected: string | undefined, scope: Scope = {}) {
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), path = this.supportPath(task, 'resume.md');
-    if (existsSync(path)) { const old = readOwned(this.root, path); checkHash(old, expected, true); guardedReplace(this.root, path, bytes, hash(old)); }
-    else { if (expected) fail('Checkpoint no longer exists', 3); create(this.root, path, bytes); }
+    if (existsSync(path)) {
+      const old = readOwned(this.root, path); checkHash(old, expected, true);
+      ensureSupportOwner(this.root, dirname(path), id);
+      guardedReplace(this.root, path, bytes, hash(old));
+    } else {
+      if (expected) fail('Checkpoint no longer exists', 3);
+      ensureSupportOwner(this.root, dirname(path), id);
+      create(this.root, path, bytes);
+    }
     return { path, hash: hash(bytes) };
   }
   artifactList(id: string, scope: Scope = {}) {
@@ -529,8 +556,14 @@ export class Shortbow {
     if (replace) {
       if (!expected) fail('--if-match is required', 2);
       if (!existsSync(path)) fail('Artifact does not exist', 3);
-      const old = readOwned(this.root, path); checkHash(old, expected, true); guardedReplace(this.root, path, bytes, hash(old));
-    } else create(this.root, path, bytes);
+      const old = readOwned(this.root, path); checkHash(old, expected, true);
+      ensureSupportOwner(this.root, dirname(path), id);
+      guardedReplace(this.root, path, bytes, hash(old));
+    } else {
+      if (entryExists(path)) fail(`Destination already exists: ${path}`, 3);
+      ensureSupportOwner(this.root, dirname(path), id);
+      create(this.root, path, bytes);
+    }
     return { path, hash: hash(bytes) };
   }
   route(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
@@ -540,7 +573,6 @@ export class Shortbow {
     const project = this.destination(scope, false);
     this.preflightBrief(project);
     this.projectPrefix(project);
-    this.ownedDirectory(join(this.folder(project), id));
     // A retry can move support before the primary definition is discoverable.
     // Guard both journal endpoints before handing control to route recovery;
     // resumeRoute still performs its full journal, digest and stale checks.
@@ -550,9 +582,10 @@ export class Shortbow {
     if (resumed) return this.readTask(resumed, project)!;
     const archived = dirname(task.path) === this.folder(task.project, true);
     const to = join(this.folder(project, archived), basename(task.path));
-    this.ownedDirectory(join(dirname(task.path), id));
+    this.ownedDirectory(resolveSupport(this.root, task.path, id));
+    this.checkTaskName(to, project, id, task.path);
     // Collision checks happen before directory preparation or journal publication.
-    if (task.path !== to && (entryExists(to) || entryExists(join(dirname(to), id)))) fail('Route destination collision', 3);
+    if (task.path !== to && (entryExists(to) || entryExists(supportDirectory(to)))) fail('Route destination collision', 3);
     checkHash(readOwned(this.root, task.path), expected, true);
     preflightSupport(this.root, id, task.path, to);
     this.prepare(project);

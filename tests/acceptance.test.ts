@@ -66,7 +66,7 @@ function repo(name = "repo", project: string | null = "foobar"): string {
   return dir;
 }
 function show(task: Task): Task { return json(["show", task.id]); }
-function support(task: Task, name: string): string { return join(dirname(task.path), task.id, name); }
+function support(task: Task, name: string): string { return join(dirname(task.path), basename(task.path, '.md'), name); }
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "shortbow-acceptance-"));
@@ -259,7 +259,7 @@ describe("stage1 configuration, capture and discovery", () => {
     expect(JSON.parse(text(join(dir, ".shortbow.json"))).project).toBe("foobar");
     expect(text(task.path)).toContain("Add preview");
     expect(task.hash).toBe(hash(readFileSync(task.path)));
-    expect(existsSync(join(dirname(task.path), task.id))).toBe(false);
+    expect(existsSync(join(dirname(task.path), basename(task.path, '.md')))).toBe(false);
   });
   test("linked-worktree Git root discovery reads that worktree's marker", () => {
     const main = repo("main", "main");
@@ -566,11 +566,11 @@ describe("stage3 checkpoint, artifacts and routing", () => {
     const task = capture();
     const outside = join(root, "outside");
     mkdirSync(outside);
-    symlinkSync(outside, join(dirname(task.path), task.id));
+    symlinkSync(outside, join(dirname(task.path), basename(task.path, '.md')));
     const result = run(["checkpoint", task.id, "--stdin", "--json"], root, "Do not escape\n");
     expect(result.code).not.toBe(0);
     expect(readdirSync(outside)).toEqual([]);
-    expect(lstatSync(join(dirname(task.path), task.id)).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(dirname(task.path), basename(task.path, '.md'))).isSymbolicLink()).toBe(true);
   });
   test("symlinked destination folders cannot redirect captures outside the work root", () => {
     const outside = join(root, "outside");

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Shortbow } from '../../src/shortbow.ts';
 import { captured } from '../../src/notes.ts';
 import { Failure, hash } from '../../src/storage.ts';
@@ -92,9 +92,12 @@ test('unsafe project folders do not block unrelated lookup or completion but rej
 test('support aliases do not expose, write or route another ID support; definitions stay usable', () => {
   const folder = app.prepare('inbox');
   for (const [name, id] of [['a', 'T-Case'], ['b', 'T-case']]) put(join(folder, `${name}.md`), `---\nkind: task\nid: ${id}\ndone: false\n---\nKeep ${name}\n`);
-  const resume = join(folder, 'T-Case/resume.md'); put(resume, 'Owner handoff');
-  put(join(folder, 'T-Case/data.bin'), 'Owner artifact');
-  const insensitive = existsSync(join(folder, 'T-case'));
+  const resume = join(folder, 'a/resume.md'); put(resume, 'Owner handoff');
+  put(join(folder, 'a/data.bin'), 'Owner artifact');
+  put(join(folder, 'a/.shortbow-task-id'), 'T-Case\n');
+  put(join(folder, 'B/resume.md'), 'Private aliased handoff');
+  put(join(folder, 'B/data.bin'), 'Private aliased artifact');
+  const insensitive = existsSync(join(folder, 'b'));
   const diagnostics = spyOn(console, 'error').mockImplementation(() => {});
   try {
     const owner = app.find('T-Case'), other = app.find('T-case');
@@ -110,7 +113,7 @@ test('support aliases do not expose, write or route another ID support; definiti
       expect(snapshot()).toEqual(before);
     } else {
       app.checkpoint('T-case', Buffer.from('Separate handoff'), undefined);
-      expect(app.find('T-case').checkpoint_path).toBe(join(folder, 'T-case/resume.md'));
+      expect(app.find('T-case').checkpoint_path).toBe(join(folder, 'b/resume.md'));
     }
     if (insensitive) {
       const before = snapshot();
@@ -121,7 +124,7 @@ test('support aliases do not expose, write or route another ID support; definiti
     expect(readFileSync(resume, 'utf8')).toBe('Owner update');
     const fresh = app.capture('Fresh', { project: 'fresh' });
     app.checkpoint(fresh.id!, Buffer.from('Fresh handoff'), undefined);
-    expect(app.route(fresh.id!, { project: 'target' }, fresh.hash).checkpoint_path).toBe(join(app.folder('target'), fresh.id!, 'resume.md'));
+    expect(app.route(fresh.id!, { project: 'target' }, fresh.hash).checkpoint_path).toBe(join(app.folder('target'), basename(fresh.path, '.md'), 'resume.md'));
   } finally { diagnostics.mockRestore(); }
 });
 test('route retry rejects an aliased support endpoint before moving journaled bytes', () => {
@@ -132,8 +135,8 @@ test('route retry rejects an aliased support endpoint before moving journaled by
   expect(() => app.route('T-case', { project: 'target' }, task.hash, boundary => {
     if (boundary === 'journal-saved') throw new Error('Interrupted');
   })).toThrow('Interrupted');
-  renameSync(join(folder, 'T-case'), join(folder, 'T-Case'));
-  if (existsSync(join(folder, 'T-case'))) {
+  renameSync(join(folder, 'source'), join(folder, 'Source'));
+  if (existsSync(join(folder, 'source'))) {
     const before = snapshot();
     collision(() => app.route('T-case', { project: 'target' }, task.hash));
     expect(snapshot()).toEqual(before);

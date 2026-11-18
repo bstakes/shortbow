@@ -23,7 +23,7 @@ for (const boundary of ['journal-saved', 'definition-moved'] as RouteBoundary[])
   const task = importedTask('Keep exact bytes');
   expect(() => app.route(task.id!, { project: 'foo' }, task.hash, at => { if (at === boundary) throw Error('stop'); })).toThrow('stop');
   const destination = join(app.folder('foo'), basename(task.path));
-  const support = join(dirname(side === 'source' ? task.path : destination), task.id!);
+  const support = join(dirname(side === 'source' ? task.path : destination), basename(task.path, '.md'));
   mkdirSync(support); writeFileSync(join(support, 'research.md'), 'Unrelated bytes');
   const journal = journalPath(app.root, task.id!), before = readFileSync(journal);
   const result = cli(['route', task.id!, '--project', 'foo', '--if-match', task.hash]);
@@ -73,10 +73,10 @@ test('SB-R5 isolate unsafe discovery entries but reject explicit scopes and writ
   const task = app.capture('Keep', { project: 'foo' }); const folder = app.prepare('inbox');
   const noteLink = join(folder, 'linked.md'), projectLink = join(app.root, 'projects/alias'); symlinkSync(task.path, noteLink); symlinkSync(join(app.root, 'projects/foo'), projectLink);
   app.artifactWrite(task.id!, 'safe.md', Buffer.from('Safe'), false, undefined);
-  const supportLink = join(dirname(task.path), task.id!, 'linked.md'); symlinkSync(task.path, supportLink);
+  const supportLink = join(dirname(task.path), basename(task.path, '.md'), 'linked.md'); symlinkSync(task.path, supportLink);
   const listed = cli(['list', '--project', 'inbox']); expect(listed.exitCode).toBe(0); expect(JSON.parse(listed.stdout.toString())).toEqual([]); expect(listed.stderr.toString()).toContain(noteLink);
   const shown = cli(['show', task.id!]); expect(shown.exitCode).toBe(0); expect(shown.stderr.toString()).toContain(projectLink); expect(shown.stderr.toString()).toContain(supportLink);
-  expect(JSON.parse(shown.stdout.toString()).artifacts).toEqual([join(dirname(task.path), task.id!, 'safe.md')]);
+  expect(JSON.parse(shown.stdout.toString()).artifacts).toEqual([join(dirname(task.path), basename(task.path, '.md'), 'safe.md')]);
   expect(cli(['done', task.id!]).exitCode).not.toBe(0);
   expect(readFileSync(task.path, 'utf8')).toBe(task.content);
   expect(cli(['list', '--project', 'alias']).exitCode).not.toBe(0);

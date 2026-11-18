@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { identity, parseNote } from './notes.ts';
+import { ensureSupportOwner, resolveSupport, supportDirectory } from './task-support.ts';
 
 export type MoveOperation = 'route' | 'archive' | 'reopen';
 export interface Move { from: string; to: string; digest: string; directory: boolean }
@@ -32,16 +33,34 @@ export function supportContainer(root: string, path: string): boolean {
   return true;
 }
 export function preflightSupport(root: string, id: string, from: string, to: string) {
-  const source = join(dirname(from), id), destination = join(dirname(to), id);
+  const source = resolveSupport(root, from, id);
   if (supportContainer(root, source)) treeHash(root, source);
-  if (from !== to && supportContainer(root, destination)) fail('Route destination collision', 3);
+  if (from !== to) {
+    for (const destination of supportPaths(to, id)) {
+      if (supportContainer(root, destination)) fail('Route destination collision', 3);
+    }
+  }
 }
 export function journalPath(root: string, id: string) { return safePath(root, join(root, '.shortbow/routes', `${id}.json`)); }
 function validDefinition(root: string, path: string, id: string) {
   safePath(root, path);
   const rel = path.slice(resolve(root).length + 1).replaceAll('\\', '/');
   if (!/^projects\/[a-z0-9][a-z0-9_-]*\/(tasks|archive)\/[^/]+\.md$/.test(rel)) fail('Invalid route journal definition');
+  if (['', '.', '..'].includes(basename(path, '.md'))) fail('Invalid route journal definition');
   if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid route identity');
+}
+function ownedSupportMove(root: string, id: string, support: Move, definition: Move): boolean {
+  if (typeof support.from !== 'string' || support.from !== resolve(support.from) ||
+      dirname(support.from) !== dirname(definition.from) ||
+      !/^[^.][^/\\\\]*$/.test(basename(support.from)) ||
+      support.to !== supportDirectory(definition.to)) return false;
+  safePath(root, support.from); safePath(root, support.to);
+  // Renamed definitions may retain an owned old-stem folder. After the move,
+  // the destination marker proves the same ownership without changing bytes.
+  const folder = existsSync(support.from) ? support.from : support.to;
+  const marker = safePath(root, join(folder, '.shortbow-task-id'));
+  try { return readOwned(root, marker).toString().trim() === id; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 function validateJournal(root: string, id: string, j: Journal): Journal {
   if (!j || j.version !== 1 || j.id !== id || !Array.isArray(j.moves) || j.moves.length < 1 || j.moves.length > 2) fail('Invalid route journal');
@@ -66,7 +85,12 @@ function validateJournal(root: string, id: string, j: Journal): Journal {
   } else if (j.completion !== undefined) fail('Unexpected route completion');
   if (j.moves.length === 2) {
     const support = j.moves[0]!;
-    if (!support || support.directory !== true || support.from !== join(dirname(definition.from), id) || support.to !== join(dirname(definition.to), id)) fail('Invalid route support journal');
+    if (!support || support.directory !== true ||
+        (!supportPaths(definition.from, id).includes(support.from) && !ownedSupportMove(root, id, support, definition)) ||
+        !supportPaths(definition.to, id).includes(support.to) ||
+        // Old version 1 journals used ID folders at both endpoints. New ones
+        // always target the definition stem, including when moving legacy support.
+        (support.to !== supportDirectory(definition.to) && support.from !== join(dirname(definition.from), id))) fail('Invalid route support journal');
   }
   for (const m of j.moves) if (!m || typeof m.digest !== 'string' || !/^[a-f0-9]{64}$/.test(m.digest)) fail('Invalid route digest');
   return j;
@@ -86,12 +110,27 @@ export function guardPendingRoute(root: string, id: string) {
   const operation = j.operation ?? 'route';
   fail(`Pending ${operation} journal ${journalPath(root, id)}: ${def.from} -> ${def.to}; retry the original ${operation} before mutating this task`, 3);
 }
+function supportPaths(definition: string, id: string): string[] {
+  return [...new Set([supportDirectory(definition), join(dirname(definition), id)])];
+}
 function checkAbsentSupport(root: string, j: Journal) {
-  if (j.moves.length !== 1) return;
-  const def = j.moves[0]!;
+  const def = j.moves[j.moves.length - 1]!;
+  const recorded = j.moves.filter(move => move.directory).flatMap(move => [move.from, move.to]);
   for (const endpoint of [def.from, def.to]) {
-    const support = safePath(root, join(dirname(endpoint), j.id));
-    if (existsSync(support)) fail(`Route support appeared: ${support}; pending journal ${journalPath(root, j.id)} (${def.from} -> ${def.to})`, 3);
+    for (const candidate of supportPaths(endpoint, j.id)) {
+      const support = safePath(root, candidate);
+      if (recorded.includes(support) || !supportContainer(root, support)) continue;
+      // Case-insensitive filesystems can expose the same directory through the
+      // stem and legacy ID spelling. That is one container, not a late arrival.
+      const stat = lstatSync(support);
+      const recordedAlias = recorded.some(path => {
+        safePath(root, path);
+        if (!existsSync(path)) return false;
+        const other = lstatSync(path);
+        return stat.dev === other.dev && stat.ino === other.ino;
+      });
+      if (!recordedAlias) fail(`Route support appeared: ${support}; pending journal ${journalPath(root, j.id)} (${def.from} -> ${def.to})`, 3);
+    }
   }
 }
 export function resumeRoute(root: string, id: string, project: string, expected: string | undefined, hook?: RouteHook, operation: MoveOperation = 'route'): string | null {
@@ -141,12 +180,17 @@ export function startRoute(root: string, id: string, from: string, to: string, p
     if (transition) fail('Invalid completion move');
     return to;
   }
-  const fromSupport = safePath(root, join(dirname(from), id));
-  const toSupport = safePath(root, join(dirname(to), id));
+  const fromSupport = resolveSupport(root, from, id);
+  const toSupport = safePath(root, supportDirectory(to));
   safePath(root, to);
   if (existsSync(to) || existsSync(toSupport)) fail('Route destination collision', 3);
   const moves: Move[] = [];
-  if (existsSync(fromSupport)) moves.push({ from: fromSupport, to: toSupport, digest: treeHash(root, fromSupport), directory: true });
+  if (existsSync(fromSupport)) {
+    // Establish ownership before hashing so migration and interrupted retries
+    // retain the association even when the definition is renamed later.
+    ensureSupportOwner(root, fromSupport, id);
+    moves.push({ from: fromSupport, to: toSupport, digest: treeHash(root, fromSupport), directory: true });
+  }
   moves.push({ from, to, digest: hash(transition ? transition.content : original), directory: false });
   const j: Journal = { version: 1, id, project, moves };
   if (transition) {
