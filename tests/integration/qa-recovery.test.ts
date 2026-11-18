@@ -41,6 +41,7 @@ for (const boundary of ['journal-saved', 'support-moved', 'definition-moved'] as
   const destination = join(app.folder('foo'), basename(task.path)), current = boundary === 'definition-moved' ? destination : task.path;
   const brief = join(root, 'brief.md'); writeFileSync(brief, 'Brief');
   const commands = [['done', task.id!], ['reopen', task.id!], ['update', task.id!, '--file', brief, '--if-match', task.hash], ['checkpoint', task.id!, '--stdin'], ['artifact', 'add', task.id!, '--stdin', '--name', 'new.md'], ['artifact', 'replace', task.id!, 'research.md', '--stdin', '--if-match', hash('Research')], ['adopt', current, '--if-match', task.hash]];
+  commands.push(['task', task.id!, '--priority', '1'], ['task', task.id!, '--clear-priority']);
   const journal = journalPath(app.root, task.id!), before = readFileSync(journal);
   for (const args of commands) {
     const result = cli(args); expect(result.exitCode).toBe(3); expect(result.stdout.length).toBe(0);

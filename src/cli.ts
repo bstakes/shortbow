@@ -23,6 +23,8 @@ Commands:
                                         Capture a task
   quiver list [--all] [--all-projects]   List open tasks, or all with --all
   nock <id>                             Load a task and its context
+  task <id> (--priority <number> | --clear-priority) [--if-match <hash>]
+                                        Set or clear task priority
   adopt <path> --if-match <hash>         Adopt a Markdown task
   draw <id> --file <path> [--if-match <hash>] [--danger-mode]
                                         Save a brief; hash required unless danger mode
@@ -50,6 +52,9 @@ Options:
   --default-project <id> Set the configured default project
   --all-projects          Select all projects instead of the current project
   --all                   Include done and archived tasks when listing
+  --priority <number>     Set priority or filter by exact priority, positive integers only
+  --clear-priority        Remove task priority
+  --sort priority         Sort lowest priority number first, unset last
   --stdin                 Read input from stdin
   --file <path>           Read input from a file
   --filename <name>       Set a kebab-case task filename, optional .md
@@ -76,11 +81,11 @@ tasks/ and archive/ directories. Healer repairs existing support folder names.
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
 
-export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean }
+export interface Options extends Scope { json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean; priority?: string; 'clear-priority'?: boolean; sort?: string }
 function parse(args: string[], capture: boolean) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode']);
-  const valued = new Set(['project', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root']);
+  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode', 'clear-priority']);
+  const valued = new Set(['project', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root', 'priority', 'sort']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
@@ -125,7 +130,8 @@ async function main() {
     'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
     'project link': ['json', 'replace'],
     quest: ['json', 'project', 'prefix', 'link', 'outcome', 'milestone'],
-    'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects', 'all'], nock: scoped,
+    'quiver add': ['json', 'project', 'stdin', 'file', 'filename'], 'quiver list': [...scoped, 'all-projects', 'all', 'sort', 'priority'], nock: scoped,
+    task: [...scoped, 'priority', 'clear-priority', 'if-match'],
     adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
     checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
     fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
@@ -143,6 +149,13 @@ async function main() {
   if (key === 'draw' && !o.file) fail('Draw requires --file', 2);
   if (['checkpoint', 'fletch', 'artifact replace'].includes(key) && Number(!!o.stdin) + Number(o.file !== undefined) !== 1) fail('Supply exactly one input source', 2);
   if (key === 'fletch' && o.stdin && !o.name) fail('Fletch stdin requires --name', 2);
+  if (key === 'task' && Number(o.priority !== undefined) + Number(!!o['clear-priority']) !== 1) fail('Supply exactly one of --priority or --clear-priority', 2);
+  if (o.sort !== undefined && o.sort !== 'priority') fail('--sort must be priority', 2);
+  let priority: number | undefined;
+  if (o.priority !== undefined) {
+    if (!/^[1-9][0-9]*$/.test(o.priority) || !Number.isSafeInteger(Number(o.priority))) fail('Priority must be a positive safe integer', 2);
+    priority = Number(o.priority);
+  }
   let result: unknown;
   if (key === 'init') result = configInit(o['work-root']);
   else if (command === 'config') {
@@ -156,7 +169,8 @@ async function main() {
     if (key === 'quiver add') text = input(o, p) as string;
     const app = new Shortbow();
     if (key === 'quiver add') result = app.capture(text!, o);
-    else if (key === 'quiver list') result = app.list(o, !!o['all-projects'], !!o.all);
+    else if (key === 'quiver list') result = app.list(o, !!o['all-projects'], !!o.all, { priority, sort: o.sort as 'priority' | undefined });
+    else if (key === 'task') result = app.setPriority(p[0]!, priority ?? null, o['if-match'], o);
     else if (key === 'archive') result = app.archive(o, !!o['all-projects']);
     else if (key === 'healer') {
       const reports = app.healer(o, !!o['all-projects']);

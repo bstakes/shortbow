@@ -165,6 +165,21 @@ Existing names remain aliases: `list` for `quiver list`, `capture` for `quiver a
 
 Use `quiver add --filename "Import preview.md" "Add a preview before importing"` to save `import-preview.md`, with the matching default Obsidian title `import-preview`. The `.md` extension is optional. Names become lowercase kebab-case, with camel-case boundaries split, accents removed, and punctuation or whitespace replaced by hyphens. Non-Latin letters and numbers remain. Without the flag, the filename uses the lowercase task ID, such as `t-sb00001.md`. Supply a single visible filename, not a path; blank names, leading dots, control characters, names without letters or numbers, and extensions other than `.md` are rejected. Task names must be unique across both `tasks/` and `archive/` within a project, including occupied support names. The same name is allowed in different projects. Collisions fail without overwriting or automatic suffixes. IDs and task text stay unchanged. The flag also works with `--stdin`, `--file`, and the `capture` alias.
 
+### Task priority
+
+Priority is optional numeric frontmatter, such as `priority: 1`. Use positive safe integers, starting at 1. Lower numbers mean higher priority. Edit the property directly in Obsidian or use the CLI:
+
+```sh
+shortbow task T-ID --priority 2
+shortbow task T-ID --clear-priority
+shortbow quiver list --sort priority
+shortbow quiver list --priority 2
+```
+
+`task` changes only priority and preserves other metadata and body text. Add `--if-match HASH` to reject a stale definition, and `--project <id>` to restrict task lookup. Priority is included in JSON task output when set. Invalid declared priority is diagnosed rather than coerced.
+
+Default list ordering is unchanged. `--sort priority` sorts numerically ascending, places unset tasks last, and keeps the existing order for ties. `--priority <number>` filters by exact priority without changing ordering. Both flags work with the `list` alias, project selectors, `--all-projects`, and `--all`, and may be combined.
+
 ```sh
 bun run shortbow -- quest "Project Name" --prefix PN [--project custom-id] --json
 bun run shortbow -- config set --default-project custom-id --json

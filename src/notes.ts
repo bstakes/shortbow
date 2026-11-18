@@ -28,7 +28,7 @@ export function parseNote(raw: string): Note {
   }
   return { raw, metadata, front, document, end: start + close.index + close[0].length, newline };
 }
-const reserved = new Set(['kind', 'id', 'done', 'shortbow_brief']);
+const reserved = new Set(['kind', 'id', 'done', 'shortbow_brief', 'priority']);
 function identityLayout(note: Note) {
   if (!isMap(note.document?.contents)) return;
   const seen = new Set<string>();
@@ -55,6 +55,7 @@ export function identity(note: Note, allowPending = false) {
   if (m.kind !== undefined && m.kind !== 'task') return null;
   identityLayout(note);
   if (m.done !== undefined && typeof m.done !== 'boolean') fail('Task completion must be a boolean');
+  if (Object.hasOwn(m, 'priority')) validatePriority(m.priority);
   if (m.id === undefined && allowPending) return { id: null, done: m.done === true };
   if (typeof m.id !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(m.id)) fail('Invalid or missing task identity');
   if (typeof m.done !== 'boolean') fail('Task completion must be a boolean');
@@ -95,6 +96,7 @@ export function adoptText(note: Note, allocateId: () => string) {
   if (m.kind !== undefined && m.kind !== 'task') fail('Cannot adopt a non-task');
   if (m.id !== undefined && (typeof m.id !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(m.id))) fail('Invalid identity');
   if (m.done !== undefined && typeof m.done !== 'boolean') fail('Invalid completion');
+  if (Object.hasOwn(m, 'priority')) validatePriority(m.priority);
   const additions: string[] = [];
   if (m.kind === undefined) additions.push('kind: task');
   if (m.id === undefined) additions.push(`id: ${allocateId()}`);
@@ -111,6 +113,23 @@ export function completionText(note: Note, done: boolean) {
   const [a, b] = (pair.value as import('yaml').Scalar).range!;
   const offset = note.raw.indexOf('\n') + 1;
   return note.raw.slice(0, offset + a) + String(done) + note.raw.slice(offset + b);
+}
+export function validatePriority(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) fail('Priority must be a positive safe integer', 2);
+}
+export function priorityText(note: Note, priority: number | null) {
+  editable(note); identity(note);
+  if (priority !== null) validatePriority(priority);
+  const pair = (note.document!.contents as import('yaml').YAMLMap).items.find(pair => isScalar(pair.key) && pair.key.value === 'priority');
+  const offset = note.raw.indexOf('\n') + 1;
+  if (!pair) return priority === null ? note.raw : note.raw.slice(0, offset) + `priority: ${priority}${note.newline}` + note.raw.slice(offset);
+  if (priority === null) {
+    const start = offset + (pair.key as import('yaml').Scalar).range![0];
+    const end = note.raw.indexOf('\n', offset + (pair.value as import('yaml').Scalar).range![1]);
+    return note.raw.slice(0, start) + note.raw.slice(end + 1);
+  }
+  const [a, b] = (pair.value as import('yaml').Scalar).range!;
+  return note.raw.slice(0, offset + a) + String(priority) + note.raw.slice(offset + b);
 }
 // A random per-section token binds metadata to boundaries; captured marker-like text
 // has no ownership. No brief metadata is added until the first useful update.

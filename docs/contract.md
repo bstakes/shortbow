@@ -118,6 +118,14 @@ ID-less adoption requires a containing registered prefix-bearing project. Do not
 
 Known task-ID operations, including `nock`, search active and archived project-owned tasks by exact stable ID, ignoring repository bindings and the configured default. An explicit `--project` constrains lookup to that project's active and archived tasks. Route is the exception: `--project` is its required destination, not a source restriction, and its source lookup stays global. Duplicate detection includes archives; duplicate IDs fail without picking one. No fuzzy title lookup. `nock` loads the task for work. It exposes `id`, `done`, `project`, `path`, `hash`, definition `content`, `project_path` when applicable, `checkpoint_path` or null, and `artifacts` as an array of exact supporting-file paths. It also reads the project brief into `project_content` and the current `resume.md` into `checkpoint_content`. Missing context is null; unsafe, unreadable, or invalid UTF-8 context is diagnosed and returned as null without hiding the task. Human output includes the loaded text and artifact list. Do not load artifact contents automatically.
 
+## Task priority
+
+Task frontmatter may contain `priority`, a positive safe integer starting at 1. Lower numbers mean higher priority. Omission means unset, without a default or migration. Users may edit this metadata directly in Obsidian. Reject invalid declared values rather than coercing strings, fractions, zero, negatives, or null. Include priority in JSON task results when set.
+
+`task <id> (--priority <number> | --clear-priority) [--if-match <definition-hash>] [--project <id>] [--json]` sets, changes, or removes only priority metadata. Preserve unrelated source bytes. Resolve IDs globally unless explicitly project-scoped, honor supplied hashes, reread before atomic replacement, and refuse pending move recovery and unsafe notes as with other definition writes.
+
+`quiver list` and its `list` alias accept `--sort priority` and `--priority <number>`. Leave default ordering unchanged. Explicit priority sorting is numeric ascending with unset tasks last and existing order preserved for ties. Filtering matches exact numeric priority, excludes unset values, and does not implicitly sort. Both flags combine with existing visibility and project-scope flags and with each other.
+
 ## Deliberate mutations
 
 - `draw <id> --file <path> [--if-match <definition-hash>] [--danger-mode] [--project <id>] [--json]`
