@@ -130,9 +130,14 @@ describe("usage help", () => {
       const result = run(args);
       expect(result.code, result.stderr).toBe(0);
       expect(result.stderr).toBe("");
-      expect(result.stdout).toContain("Usage: shortbow <command> [options]");
-      expect(result.stdout).toContain("quiver add");
-      expect(result.stdout).toContain("--if-match <hash>");
+      const command = args.slice(0, -1).join(" ");
+      const canonical = command === "capture" ? "quiver add" : command;
+      expect(result.stdout).toStartWith(`Usage: shortbow ${canonical || "<command> [options]"}`);
+      if (command) expect(result.stdout).not.toContain("Commands:");
+      else {
+        expect(result.stdout).toContain("quiver add");
+        expect(result.stdout).toContain("--if-match <hash>");
+      }
       expect(result.stdout).toContain("--help");
     }
     expect(existsSync(config)).toBe(false);

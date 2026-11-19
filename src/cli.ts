@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { configInit, configSet, configShow, Shortbow, type Scope } from './shortbow.ts';
-import { Failure, fail } from './storage.ts';
+import { Failure } from './storage.ts';
 import { decodeText } from './notes.ts';
 import type { Discussion } from './discussion.ts';
 import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
@@ -102,6 +102,15 @@ Options:
   --replace               Replace an existing local binding
   --link                  Link the local root when creating a project
   --work-root <path>      Set an absolute storage root
+  --group <nnn>           Add to an existing question group
+  --title <text>          Title a new question group
+  --speaker <speaker>     Attribute text to user, agent, or unknown
+  --batch                 Read questions as JSON from stdin or a file
+  --reconsiders <ref>      Reconsider an accepted answer, repeatable
+  --from <entry-id>        Cite evidence for an answer, repeatable
+  --supersedes <ref>       Replace an accepted answer, repeatable
+  --source-hash <hash>     Require the full question group hash
+  --sources-file <path>   Read the sealed-source snapshot
   --                      Treat remaining arguments as text
 
 Options vary by command. Put options, including --json, before the first text
@@ -123,6 +132,40 @@ tasks/ and archive/ directories. Healer repairs existing support folder names.
 
 Aliases: capture = quiver add, list = quiver list, show = nock,
          update = draw, artifact add = fletch`;
+
+// Only CLI validation failures get usage appended. Storage and task failures keep
+// their existing diagnostics, even when they also use exit code 2.
+class ArgumentFailure extends Failure {}
+function fail(message: string, code = 2): never { throw new ArgumentFailure(message, code); }
+let errorHelp = usage;
+let jsonErrors = false;
+
+// Usage entries start with two spaces; wrapped signatures and descriptions
+// are indented further. Keep each entry intact when selecting a command.
+function commandHelp(key: string): string {
+  const group = commandGroups.includes(key);
+  const entries = usage.slice(0, usage.indexOf('\nOptions:')).split('\n');
+  const blocks: string[][] = [];
+  for (const line of entries) {
+    if (/^  [a-z]/.test(line)) blocks.push([line]);
+    else if (/^    /.test(line)) blocks.at(-1)?.push(line);
+  }
+  const selected = blocks.filter(block => {
+    const signature = block[0]!.trimStart();
+    return signature === key || signature.startsWith(`${key} `);
+  });
+  if (!selected.length) return usage;
+  const options = group
+    ? new Set(blocks.filter(block => block[0]!.trimStart().startsWith(`${key} `))
+      .flatMap(block => optionsFor(block[0]!.trim().split(/\s+/).slice(0, 2).join(' ')) ?? []))
+    : new Set(optionsFor(key) ?? []);
+  options.add('help');
+  const optionLines = usage.slice(usage.indexOf('\nOptions:')).split('\n').filter(line => {
+    const name = /^  --([a-z-]+)/.exec(line)?.[1];
+    return name !== undefined && options.has(name);
+  });
+  return `Usage: shortbow ${group ? `${key} <subcommand> [options]` : selected[0]![0]!.trim().split(/ {2,}/)[0]}\n\n${selected.map(block => block.join('\n')).join('\n')}\n\nOptions:\n${optionLines.join('\n')}`;
+}
 
 export interface Options extends Scope {
   json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean; priority?: string; 'clear-priority'?: boolean; sort?: string;
@@ -291,18 +334,29 @@ function printDiscussionResult(key: string, result: unknown) {
 
 async function main() {
   const args = process.argv.slice(2), command = args.shift();
+  jsonErrors = args.includes('--json');
   if (!command) fail('Usage: shortbow <command> [options]', 2);
-  if (command === '--help' || (command === 'completion' && args.length === 1 && args[0] === '--help')) { console.log(usage); return; }
-  if (command === 'completion') { runCompletion(args); return; }
-  const sub = commandGroups.includes(command) && args[0] !== '--help' ? args.shift() : undefined;
+  if (command === '--help') { console.log(usage); return; }
+  if (command === 'completion') {
+    errorHelp = commandHelp(command);
+    if (args.length === 1 && args[0] === '--help') { console.log(errorHelp); return; }
+    try { runCompletion(args); } catch (error) {
+      if (error instanceof Failure && error.code === 2) fail(error.message, error.code);
+      throw error;
+    }
+    return;
+  }
+  const sub = commandGroups.includes(command) && !args[0]?.startsWith('--') ? args.shift() : undefined;
   const key = commandKey(command, sub);
+  errorHelp = commandHelp(optionsFor(key) ? key : command);
   const discussion = Object.hasOwn(discussions, key) ? discussions[key] : undefined;
   const textAfter = key === 'quiver add' ? 0 : discussion?.content === 'text' ? discussion.operands : undefined;
   const { options: o, positional: p } = parse(args, textAfter);
-  if (o.help && commandGroups.includes(key)) { console.log(usage); return; }
+  jsonErrors = !!o.json;
+  if (o.help && commandGroups.includes(key)) { console.log(errorHelp); return; }
   const commandOptions = optionsFor(key);
   if (!commandOptions) fail('Unknown command', 2);
-  if (o.help) { console.log(usage); return; }
+  if (o.help) { console.log(errorHelp); return; }
   for (const option of Object.keys(o)) if (!commandOptions.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
   const arity = commandOperands(key);
   if (discussion) {
@@ -406,4 +460,4 @@ async function main() {
   else if (Array.isArray(result)) for (const row of result) console.log(`${row.name ?? row.id ?? 'pending'} ${row.path}${row.due === undefined ? '' : ` due ${row.due}`}`);
   else { const r = result as Record<string, unknown>; console.log(r.path ?? JSON.stringify(result)); if (r.warning) console.error(r.warning); }
 }
-if (import.meta.main) main().catch(error => { console.error(terminalText(error instanceof Error ? error.message : String(error))); process.exitCode = error instanceof Failure ? error.code : 1; });
+if (import.meta.main) main().catch(error => { console.error(terminalText(error instanceof Error ? error.message : String(error))); if (error instanceof ArgumentFailure && !jsonErrors) console.error(`\n${errorHelp}`); process.exitCode = error instanceof Failure ? error.code : 1; });

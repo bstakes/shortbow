@@ -33,6 +33,20 @@ bun run install:cli --prefix /your/prefix  # installs /your/prefix/bin/shortbow
 
 The prefix must be writable, and its `bin` directory must be on PATH. To uninstall, remove the installed `shortbow` executable. Configuration and task files are left untouched.
 
+## First task and command help
+
+Follow the [CLI walkthrough](docs/cli-guide.md) to capture a task, save a brief, checkpoint work, and complete or reopen it. It explains which hashes each write needs.
+
+```sh
+shortbow --help
+shortbow quiver --help
+shortbow quiver add --help
+shortbow question resolve --help
+shortbow completion --help
+```
+
+Command help shows the selected command and its options. Group help lists its subcommands and their options. They work before configuration and do not write files. Put `--help` before free text, otherwise capture and discussion commands save it as content. Use `completion --help` for shell integration help.
+
 ## Shell completion
 
 Enable command, subcommand, flag, and task-ID completion in your shell startup file after installing Shortbow.
@@ -78,7 +92,7 @@ bun run build                     # build only, to dist/shortbow
 
 Unit tests live beside the modules they test in `src/`, using names such as `notes.test.ts` and `notes.boundaries.test.ts`. Integration tests live in `tests/integration/`; acceptance, installation, smoke, and end-to-end tests stay under `tests/`. Run `bun test src` for unit tests, `bun test tests` for integration and end-to-end checks, or `bun test` for everything.
 
-The sole runtime package is pinned `yaml@2.9.1` (ISC). Bun bundles it into the standalone executable. Notes are parsed structurally and edited by source range, never reserialized.
+Runtime packages are pinned in `package.json`, including `yaml@2.9.1` for Markdown frontmatter and `@js-temporal/polyfill@0.5.1` for calendar-date arithmetic. Bun bundles them into the standalone executable. Notes are parsed structurally and edited by source range, never reserialized.
 
 ## Agent skill
 
@@ -178,7 +192,7 @@ Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`
 
 ## Commands
 
-Run `shortbow --help` for usage, commands, and options. Command and group forms such as `shortbow draw --help` and `shortbow quiver --help` show the same reference without reading configuration or changing files.
+Run `shortbow --help` for usage, commands, and options. Command and group forms such as `shortbow draw --help` and `shortbow quiver --help` show the relevant commands and options without reading configuration or changing files.
 
 Each data command supports `--json`: one JSON value on stdout, diagnostics on stderr. Human writes print their saved path. `quiver add` and `capture` print `<id> <path>` so the task ID stays visible even with a custom filename. Options precede capture text; **everything after the first capture text argument is data**, including apparent flags. Use `--` for text that starts with a flag.
 
