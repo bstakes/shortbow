@@ -6,7 +6,7 @@ import { Failure, fail } from './storage.ts';
 import { decodeText } from './notes.ts';
 import type { Discussion } from './discussion.ts';
 import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
-import { commandGroups, commandKey, discussions, flags, valued, repeatable as repeatableOptions, optionsFor } from './commands.ts';
+import { commandGroups, commandKey, commandOperands, discussions, flags, valued, repeatable as repeatableOptions, optionsFor } from './commands.ts';
 import { runCompletion } from './completion.ts';
 
 const usage = `Usage: shortbow <command> [options]
@@ -304,7 +304,7 @@ async function main() {
   if (!commandOptions) fail('Unknown command', 2);
   if (o.help) { console.log(usage); return; }
   for (const option of Object.keys(o)) if (!commandOptions.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
-  const arity = key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+  const arity = commandOperands(key);
   if (discussion) {
     if (p.length < discussion.operands || (discussion.content !== 'text' && p.length > discussion.operands + Number(!!discussion.optionalOperand))) fail(`Invalid arguments for ${key}`, 2);
   } else if (arity !== undefined && p.length !== arity) fail(`Invalid arguments for ${key}`, 2);

@@ -12,13 +12,18 @@ const cases = [
   { words: ['decision'], names: ['correct', 'digest', 'seal', 'show', 'sources'], unique: 'sea', inserted: ['decision', 'seal'] },
   { words: ['config'], names: ['set', 'show'], unique: 'sh', inserted: ['config', 'show'] },
   { words: ['completion'], names: ['bash', 'zsh'], unique: 'zs', inserted: ['completion', 'zsh'] },
+  { words: ['quiver', 'list'], prefix: '--', names: ['--all', '--all-projects', '--json', '--project'], unique: '--js', inserted: ['quiver', 'list', '--json'] },
+  { words: ['nock'], prefix: '-', names: ['--help', '--json', '--project'], unique: '--pr', inserted: ['nock', '--project'] },
+  { words: ['nock', 'T-AL00001'], prefix: '--', names: ['--help', '--json', '--project'], unique: '--js', inserted: ['nock', 'T-AL00001', '--json'] },
+  { words: ['quiver', 'list'], names: ['--all', '--all-projects', '--json', '--project'], unique: '--js', inserted: ['quiver', 'list', '--json'] },
+  { words: ['nock', 'T-AL00001'], names: ['--help', '--json', '--project'], unique: '--js', inserted: ['nock', 'T-AL00001', '--json'] },
 ];
 
 for (const shell of ['bash', 'zsh'] as const) {
   const executable = Bun.which(shell), python = Bun.which('python3');
   const shellTest = executable && python && process.platform !== 'win32' ? test : test.skip;
   for (const scenario of cases) {
-    shellTest(`${shell}: double TAB lists ${scenario.words.join(' ') || 'root commands'} and inserts a command token`, () => {
+    shellTest(`${shell}: TAB lists ${scenario.words.join(' ') || 'root commands'} ${scenario.prefix ?? ''} without generic labels and inserts only a token`, () => {
       const root = mkdtempSync(join(tmpdir(), 'shortbow-command-completion-'));
       try {
         mkdirSync(join(root, 'bin'));
@@ -42,13 +47,14 @@ printf '__SHORTBOW_EXECUTED__\\n'
             BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', BUN_EXECUTABLE: process.execPath,
             SHORTBOW_CLI: resolve(import.meta.dir, '../src/cli.ts'), PATH: `${join(root, 'bin')}:${process.env.PATH}`,
             INTEGRATION: join(root, 'integration.sh'), ROWS: join(root, 'rows.tsv'), INSERTED: join(root, 'inserted'),
-            PTY_COMMAND: ['shortbow', ...scenario.words].join(' '), PTY_PREFIX: '', PTY_UNIQUE_PREFIX: scenario.unique,
+            PTY_COMMAND: ['shortbow', ...scenario.words].join(' '), PTY_PREFIX: scenario.prefix ?? '', PTY_UNIQUE_PREFIX: scenario.unique,
           },
           timeout: 25_000,
         });
         expect(result.exitCode, result.stderr.toString()).toBe(0);
         const display = JSON.parse(result.stdout.toString()).display;
-        for (const name of scenario.names) expect(display).toMatch(new RegExp(`\\b${name}\\b`));
+        for (const name of scenario.names) expect(display).toContain(name);
+        expect(display).not.toMatch(/\bCommand\b|\bsubcommand\b|Alias for/);
         expect(readFileSync(join(root, 'inserted'), 'utf8').split('\0').slice(0, -1)).toEqual(scenario.inserted);
         expect(existsSync(join(root, 'config'))).toBe(false);
       } finally { rmSync(root, { recursive: true, force: true }); }

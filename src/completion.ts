@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { aliases, allowed, commandGroups, commandKey, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
+import { aliases, allowed, commandGroups, commandKey, commandOperands, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
 import { completionScript } from './completion-shells.ts';
 import { parseNote } from './notes.ts';
 import { Shortbow, type Scope } from './shortbow.ts';
@@ -12,6 +12,7 @@ export interface CompletionContext {
   scope: Scope;
   allProjects: boolean;
   all: boolean;
+  flagNames?: string[];
 }
 
 // COMP_WORDS and zsh words retain syntactic quotes and escapes. Strip only
@@ -52,10 +53,16 @@ export function completionContext(words: string[], cursor: number): CompletionCo
   const options: Record<string, string | boolean> = {};
   const seen = new Set<string>();
   let operands = 0, literal = false, taskPosition = false;
+  let flagPrefix: string | undefined;
   const discussion = Object.hasOwn(discussions, key) ? discussions[key] : undefined;
   const textAfter = key === 'quiver add' ? 0 : discussion?.content === 'text' ? discussion.operands : undefined;
+  const requiredOperands = commandOperands(key) ?? 0;
   for (let i = grouped ? 3 : 2; i < words.length; i++) {
     const word = words[i]!;
+    if (i === cursor && !literal && (word.startsWith('-') || (word === '' && operands >= requiredOperands))) {
+      flagPrefix = word;
+      continue;
+    }
     if (!literal && word === '--') {
       if (i === cursor) return null;
       literal = true;
@@ -86,6 +93,11 @@ export function completionContext(words: string[], cursor: number): CompletionCo
     scope: key !== 'route' && typeof options.project === 'string' ? { project: options.project } : {},
     allProjects: options['all-projects'] === true,
     all: options.all === true,
+    flagNames: flagPrefix === undefined ? undefined : [...allowed, 'help']
+      .filter(option => (!seen.has(option) || repeatable.has(option))
+        && !(option === 'project' && seen.has('all-projects'))
+        && !(option === 'all-projects' && seen.has('project')))
+      .map(option => `--${option}`).filter(option => option.startsWith(flagPrefix!)).sort(),
   };
 }
 
@@ -109,12 +121,9 @@ function commandCandidates(words: string[], cursor: number): string | null {
   const keys = [...Object.keys(allowed), ...Object.keys(discussions), ...Object.keys(aliases), 'completion bash', 'completion zsh'];
   const preceding = cursor === 1 ? '' : `${group} `;
   const prefix = shellWord(words[cursor] ?? '');
+  if (prefix.startsWith('-')) return '--help'.startsWith(prefix) ? '--help\t\n' : '';
   const names = new Set(keys.filter(key => key.startsWith(preceding)).map(key => key.slice(preceding.length).split(' ')[0]!));
-  return [...names].filter(name => name.startsWith(prefix)).sort().map(name => {
-    const key = preceding + name;
-    const description = Object.hasOwn(aliases, key) ? `Alias for ${aliases[key]}` : cursor === 1 ? 'Command' : `${group} subcommand`;
-    return `${name}\t${description}\n`;
-  }).join('');
+  return [...names].filter(name => name.startsWith(prefix)).sort().map(name => `${name}\t\n`).join('');
 }
 
 export function completionCandidates(words: string[], cursor: number, app?: Pick<Shortbow, 'list'>): string {
@@ -122,6 +131,7 @@ export function completionCandidates(words: string[], cursor: number, app?: Pick
   const commands = commandCandidates(words, cursor);
   if (commands !== null) return commands;
   const context = completionContext(words, cursor);
+  if (context?.flagNames !== undefined) return context.flagNames.map(name => `${name}\t\n`).join('');
   if (!context?.taskPosition) return '';
   try {
     const tasks = (app ?? new Shortbow()).list(context.scope, context.allProjects, context.all);

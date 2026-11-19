@@ -7,11 +7,11 @@ export function completionScript(shell: "bash" | "zsh"): string {
   while IFS=$'\\t' read -r id title; do
     [[ -n "$id" ]] || continue
     COMPREPLY+=("$id")
-    labels+=("$id  $title")
+    [[ -z "$title" ]] || labels+=("$id  $title")
   done < <("\${COMP_WORDS[0]}" completion candidates "$COMP_CWORD" -- "\${COMP_WORDS[@]}" 2>/dev/null)
-  # Readline cannot attach descriptions to matches. Print a token/label legend
-  # while leaving matches as bare tokens for native insertion and cycling.
-  if (( \${#COMPREPLY[@]} > 0 )); then
+  # Only task IDs have titles. Bare commands and flags need no legend.
+  # Keep native matches separate from display labels for ID-only insertion.
+  if (( \${#labels[@]} > 0 )); then
     printf '\\n' >&2
     printf '%s\\n' "\${labels[@]}" >&2
   fi
@@ -25,7 +25,7 @@ _shortbow_complete() {
   while IFS=$'\\t' read -r id title; do
     [[ -n "$id" ]] || continue
     ids+=("$id")
-    descriptions+=("$id  $title")
+    descriptions+=("$id\${title:+  $title}")
   done < <("\${words[1]}" completion candidates "$((CURRENT - 1))" -- "\${words[@]}" 2>/dev/null)
   (( \${#ids[@]} )) && compadd -Q -d descriptions -- "\${ids[@]}"
 }

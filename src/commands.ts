@@ -49,3 +49,10 @@ export function optionsFor(key: string): string[] | undefined {
 export function takesTaskId(key: string): boolean {
   return Object.hasOwn(discussions, key) || ['nock', 'task', 'draw', 'done', 'reopen', 'checkpoint', 'fletch', 'artifact list', 'artifact replace', 'route'].includes(key);
 }
+
+// Minimum operands for discussion commands, exact arity for fixed commands.
+// Capture consumes free text instead of having a fixed arity.
+export function commandOperands(key: string): number | undefined {
+  if (Object.hasOwn(discussions, key)) return discussions[key]!.operands;
+  return key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+}

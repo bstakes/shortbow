@@ -35,7 +35,7 @@ The prefix must be writable, and its `bin` directory must be on PATH. To uninsta
 
 ## Shell completion
 
-Enable command, subcommand, and task-ID completion in your shell startup file after installing Shortbow.
+Enable command, subcommand, flag, and task-ID completion in your shell startup file after installing Shortbow.
 
 For zsh, initialize its completion system first:
 
@@ -51,13 +51,17 @@ For Bash:
 source <(shortbow completion bash)
 ```
 
-Double-tab after `shortbow ` to list commands and aliases, or after a group such as `shortbow quiver ` to list its subcommands. Prefixes work too, such as `shortbow qui<Tab>` and `shortbow quiver l<Tab>`. Command suggestions work without configuration or task storage. Re-run `bun run install:cli` after upgrading the source; existing shell integration calls the updated executable.
+Double-tab after `shortbow ` to list commands and aliases, or after a group such as `shortbow quiver ` to list its subcommands. Prefixes work too, such as `shortbow qui<Tab>` and `shortbow quiver l<Tab>`. Type `-` or `--` and press Tab for flags supported by the current command, such as `shortbow quiver list --al<Tab>`. Bash may use the first Tab to extend a common prefix before listing matches. Commands and flags display as plain names without placeholder labels, and work without configuration or task storage.
+
+Flags are also offered at an empty argument once required operands are present, such as after `shortbow quiver list ` or `shortbow nock T-SB00001 `. Flag completion omits nonrepeatable flags already supplied and the conflicting `--project`/`--all-projects` selector. It does not complete flags inside option values, after a literal `--`, or after capture/discussion free text begins.
+
+Re-run `bun run install:cli` after upgrading the source, then source the shell integration again or open a new shell to load display updates.
 
 Task suggestions use the current project, resolved from a supported `--project` option, local binding, or configured default. Scope and visibility are read dynamically from the command line. `--all-projects` and `--all` affect task suggestions only where the command supports them. Task-ID commands currently do not support those two flags, so completion does not add them or expand their scope. Removed unassigned selectors are not supported.
 
 Static quotes and backslash escapes in selectors are supported, such as `--project "alpha"`. Completion does not evaluate variable or command substitutions in selectors; use a literal project ID.
 
-Commands and subcommands complete only in command positions. Task IDs complete only in task-ID argument positions, including aliases. Descriptions and titles are display data; selecting a match inserts only its command token or ID. Zsh shows descriptions in its completion menu. Bash prints a token/description legend above its native matches because Readline does not support per-match descriptions. Neither setup command edits shell configuration. Completion never prompts or writes task data; unavailable configuration or invalid scope yields no task suggestions.
+Commands and subcommands complete only in command positions. Task IDs complete only in task-ID argument positions, including aliases. Task titles are display data; selecting a match inserts only its token or ID. Zsh shows task titles beside IDs in its completion menu. Bash prints an ID/title legend only for tasks because Readline does not support per-match descriptions. Neither setup command edits shell configuration. Completion never prompts or writes task data; unavailable configuration or invalid scope yields no task suggestions.
 
 ## Development
 

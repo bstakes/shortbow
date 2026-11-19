@@ -4,7 +4,7 @@ import { completionCandidates, completionContext, completionTitle } from './comp
 
 const context = (...args: string[]) => completionContext(['shortbow', ...args], args.length);
 
-const tokens = (words: string[], cursor = words.length - 1) => completionCandidates(words, cursor).trim().split('\n').filter(Boolean).map(row => row.split('\t')[0]);
+const tokens = (words: string[], cursor = words.length - 1) => completionCandidates(words, cursor, { list: () => [] }).trim().split('\n').filter(Boolean).map(row => row.split('\t')[0]);
 
 describe('command name completion', () => {
   test('offers every public root command and alias without reading task storage', () => {
@@ -42,6 +42,57 @@ describe('command name completion', () => {
   });
 });
 
+describe('flag completion', () => {
+  test('offers only the selected command flags, with help and aliases', () => {
+    const commands = { ...allowed, ...Object.fromEntries(Object.entries(discussions).map(([key, value]) => [key, value.options])) };
+    for (const [command, options] of Object.entries(commands)) {
+      expect(tokens(['shortbow', ...command.split(' '), '--']), command).toEqual([...new Set([...options, 'help'])].map(option => `--${option}`).sort());
+    }
+    expect(tokens(['shortbow', 'show', '--'])).toEqual(['--help', '--json', '--project']);
+    expect(tokens(['shortbow', 'artifact', 'add', '--'])).toEqual(tokens(['shortbow', 'fletch', '--']));
+    expect(tokens(['shortbow', 'list', '--al'])).toEqual(['--all', '--all-projects']);
+    expect(tokens(['shortbow', 'draw', '--da'])).toEqual(['--danger-mode']);
+    expect(tokens(['shortbow', '--'])).toEqual(['--help']);
+    expect(tokens(['shortbow', 'quiver', '--'])).toEqual(['--help']);
+    expect(tokens(['shortbow', 'completion', '--'])).toEqual(['--help']);
+  });
+
+  test('filters already supplied flags and keeps repeatable flags', () => {
+    expect(tokens(['shortbow', 'nock', '--json', '--'])).toEqual(['--help', '--project']);
+    expect(tokens(['shortbow', 'nock', '--', '--project', 'alpha'], 2)).toEqual(['--help', '--json']);
+    expect(tokens(['shortbow', 'hone', '--reconsiders', '001/q1/e003', '--re'])).toEqual(['--reconsiders']);
+    expect(tokens(['shortbow', 'list', '--all-projects', '--pr'])).toEqual(['--priority']);
+    expect(tokens(['shortbow', 'list', '--project', 'alpha', '--al'])).toEqual(['--all']);
+  });
+
+  test('does not offer flags in option values, literal operands, or free text', () => {
+    for (const words of [['shortbow', 'nock', '--project', '--'], ['shortbow', 'draw', '--file', '--'], ['shortbow', 'nock', '--', '--p'], ['shortbow', 'capture', 'Some text', '--'], ['shortbow', 'hone', 'T-AL00001', 'Question text', '--'], ['shortbow', 'question', 'reply', 'T-AL00001', '001', 'q1', 'Answer text', '--']]) {
+      expect(tokens(words), words.join(' ')).toEqual([]);
+    }
+    expect(tokens(['shortbow', 'nock', 'T-AL00001', '--p'])).toEqual(['--project']);
+    expect(tokens(['shortbow', 'hone', 'T-AL00001', '--ti'])).toEqual(['--title']);
+  });
+
+  test('does not require task storage and emits bare labels for commands and flags', () => {
+    const app = { list: () => { throw new Error('Flags must not read tasks'); } };
+    expect(completionCandidates(['shortbow', 'nock', '--p'], 2, app)).toBe('--project\t\n');
+    for (const words of [['shortbow', ''], ['shortbow', 'artifact', ''], ['shortbow', 'nock', '--']]) {
+      const rows = completionCandidates(words, words.length - 1).split('\n').filter(Boolean);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) expect(row.split('\t')[1]).toBe('');
+    }
+  });
+
+  test('offers flags in empty slots once required operands are satisfied', () => {
+    expect(tokens(['shortbow', 'list', ''])).toEqual(tokens(['shortbow', 'list', '--']));
+    expect(tokens(['shortbow', 'nock', 'T-AL00001', ''])).toEqual(['--help', '--json', '--project']);
+    expect(tokens(['shortbow', 'capture', ''])).toContain('--filename');
+    expect(tokens(['shortbow', 'hone', 'T-AL00001', ''])).toContain('--title');
+    expect(tokens(['shortbow', 'artifact', 'replace', 'T-AL00001', ''])).toEqual([]);
+    expect(tokens(['shortbow', 'capture', 'Text begun', ''])).toEqual([]);
+  });
+});
+
 describe('completion command context', () => {
   test('all task commands and aliases complete their first operand only', () => {
     const commands = ['nock', 'show', 'task', 'draw', 'update', 'done', 'reopen', 'checkpoint', 'fletch', 'artifact add', 'artifact list', 'artifact replace', 'route', ...Object.keys(discussions)];
@@ -53,8 +104,8 @@ describe('completion command context', () => {
   });
 
   test('unrelated operands, command names, option names and values have no task matches', () => {
-    for (const args of [[], ['quiver', 'list', ''], ['list', ''], ['quest', ''], ['adopt', ''], ['capture', ''], ['nock', '--p'], ['nock', '--project', ''], ['draw', '--file', 'T-'], ['question', 'reply', 'T-EX00001', '001', 'q1', 'T-']]) {
-      expect(completionCandidates(['shortbow', ...args], args.length), args.join(' ')).toBe('');
+    for (const args of [[], ['quiver', 'list', ''], ['list', ''], ['quest', ''], ['adopt', ''], ['capture', ''], ['nock', '--project', ''], ['draw', '--file', 'T-'], ['question', 'reply', 'T-EX00001', '001', 'q1', 'T-']]) {
+      expect(tokens(['shortbow', ...args], args.length).some(token => token?.startsWith('T-')), args.join(' ')).toBe(false);
     }
   });
 

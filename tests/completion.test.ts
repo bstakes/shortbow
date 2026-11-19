@@ -66,18 +66,18 @@ describe('completion CLI', () => {
 
   test('does not offer IDs for unrelated arguments or unsupported visibility flags', () => {
     for (const command of [['capture'], ['quiver', 'add'], ['quiver', 'list'], ['list'], ['adopt'], ['project', 'link'], ['quest']]) {
-      expect(candidates([...command, ''])).toBe('');
+      expect(candidates([...command, ''])).not.toMatch(/^T-/m);
     }
     for (const options of [['--all'], ['--all-projects'], ['--all', '--all-projects'], ['--unassigned'], ['--general']]) {
       expect(candidates(['nock', ...options, ''])).toBe('');
       expect(run(['nock', ...options, 'T-AL00001', '--json']).code).not.toBe(0);
     }
     for (const options of [[], ['--all'], ['--all-projects'], ['--all', '--all-projects']]) {
-      expect(candidates(['quiver', 'list', ...options, ''])).toBe('');
+      expect(candidates(['quiver', 'list', ...options, ''])).not.toMatch(/^T-/m);
       expect(run(['quiver', 'list', ...options, '--json']).code).toBe(0);
     }
     expect(candidates(['artifact', 'replace', 'T-AL00001', ''])).toBe('');
-    expect(candidates(['question', 'reply', 'T-AL00001', '001', 'q1', ''])).toBe('');
+    expect(candidates(['question', 'reply', 'T-AL00001', '001', 'q1', ''])).not.toMatch(/^T-/m);
     expect(candidates(['draw', '--file', ''])).toBe('');
   });
 

@@ -71,7 +71,10 @@ def main():
         command = os.environ.get("PTY_COMMAND", "shortbow show")
         prefix = os.environ.get("PTY_PREFIX", "q")
         unique_prefix = os.environ.get("PTY_UNIQUE_PREFIX", "qa")
-        send(command + " " + prefix + "\t\t")
+        # Bash can spend the first TAB extending a common prefix, then needs
+        # two more TABs to list matches. Zsh lists on the original double TAB.
+        tabs = "\t\t\t" if kind == "bash" else "\t\t"
+        send(command + " " + prefix + tabs)
         with open(os.environ["ROWS"]) as rows:
             titles = [row.rstrip("\n").split("\t", 1)[1] for row in rows]
         wait_for(lambda: all(title in plain() for title in titles), "complete TAB description listing")
