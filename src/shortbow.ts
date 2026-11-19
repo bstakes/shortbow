@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { adoptText, captured, completionText, decodeText, identity, mentionsExactIdentity, parseNote, priorityText, updateText, validatePriority } from './notes.ts';
+import { adoptText, captured, completionText, decodeText, dueText, identity, mentionsExactIdentity, parseNote, priorityText, updateText, validatePriority } from './notes.ts';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix, validateProjectTemplate, type ProjectTemplate } from './project.ts';
@@ -13,9 +13,10 @@ import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, re
 import { Discussion } from './discussion.ts';
 import { managedFilename, managedKinds } from './question-record.ts';
 import { withTaskLock } from './task-lock.ts';
+import { localToday, parseDueDate } from './due-date.ts';
 
 export interface Scope { project?: string }
-export interface Task { id: string | null; done: boolean; priority?: number; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
+export interface Task { id: string | null; done: boolean; priority?: number; due?: string; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
 export const validProject = (p: string) => /^[a-z0-9][a-z0-9_-]*$/.test(p);
 export function configPath() { return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'shortbow/config.json'); }
 function loadConfig(bytes?: Buffer): Record<string, unknown> {
@@ -305,8 +306,9 @@ export class Shortbow {
     }
     return selected.map(({ report }) => report);
   }
-  capture(text: string, scope: Scope & { filename?: string }) {
+  capture(text: string, scope: Scope & { filename?: string; due?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
+    const due = scope.due === undefined ? undefined : parseDueDate(scope.due, { setting: true });
     const filename = scope.filename === undefined ? undefined : taskFilename(scope.filename);
     if (filename !== undefined && managedFilename.test(filename)) fail('Reserved discussion or decision filename', 2);
     const project = this.destination(scope);
@@ -315,7 +317,8 @@ export class Shortbow {
     const id = this.allocateTaskId(project);
     const path = join(folder, filename ?? taskFilename(id));
     assertTaskNameAvailable(this.root, [folder, this.folder(project, true)], basename(path));
-    create(this.root, path, captured(text, id));
+    const content = captured(text, id);
+    create(this.root, path, due === undefined ? content : dueText(parseNote(content), due));
     return this.readTask(path, project)!;
   }
   private allocateTaskId(project: string) {
@@ -357,7 +360,7 @@ export class Shortbow {
         }
       } catch (error) { checkpoint_path = null; artifacts.length = 0; console.error(`${support}: Unavailable support: ${(error as Error).message}`); }
     }
-    return { ...info, ...(note.metadata.priority === undefined ? {} : { priority: note.metadata.priority as number }), project, path, hash: hash(bytes), content, project_path: join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
+    return { ...info, ...(note.metadata.priority === undefined ? {} : { priority: note.metadata.priority as number }), ...(note.metadata.due === undefined ? {} : { due: note.metadata.due as string }), project, path, hash: hash(bytes), content, project_path: join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
   }
   listProject(project: string, excludedPath?: string, targetId?: string, archived = false) {
     const folder = this.folder(project, archived);
@@ -385,13 +388,21 @@ export class Shortbow {
   private identityTasks(project: string, excludedPath?: string, targetId?: string) {
     return [false, true].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
   }
-  list(scope: Scope, allProjects = false, all = false, options: { priority?: number; sort?: 'priority' } = {}) {
+  list(scope: Scope, allProjects = false, all = false, options: { priority?: number; sort?: 'priority' | 'due'; overdue?: boolean; dueBefore?: string; dueAfter?: string } = {}) {
     if (options.priority !== undefined) validatePriority(options.priority);
-    if (options.sort !== undefined && options.sort !== 'priority') fail('--sort must be priority', 2);
+    if (options.sort !== undefined && !['priority', 'due'].includes(options.sort)) fail('--sort must be priority or due', 2);
+    const now = new Date(), today = localToday(now);
+    const before = options.dueBefore === undefined ? undefined : parseDueDate(options.dueBefore, { now });
+    const after = options.dueAfter === undefined ? undefined : parseDueDate(options.dueAfter, { now });
+    if (before !== undefined && after !== undefined && after > before) fail('--due-after must be on or before --due-before', 2);
     const projects = this.selectedProjects(scope, allProjects);
     const tasks = projects.flatMap(project => all ? this.identityTasks(project) : this.listProject(project).filter(task => !task.done))
-      .filter(task => options.priority === undefined || task.priority === options.priority);
+      .filter(task => (options.priority === undefined || task.priority === options.priority)
+        && (!options.overdue || (task.due !== undefined && task.due < today))
+        && (before === undefined || (task.due !== undefined && task.due <= before))
+        && (after === undefined || (task.due !== undefined && task.due >= after)));
     if (options.sort === 'priority') tasks.sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
+    if (options.sort === 'due') tasks.sort((a, b) => (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99'));
     return tasks;
   }
   projects() {
@@ -506,6 +517,17 @@ export class Shortbow {
     const next = priorityText(parseNote(decodeText(bytes)), priority);
     guardedReplace(this.root, task.path, next, hash(bytes));
     return this.readTask(task.path, task.project)!;
+  }
+  setDue(id: string, value: string | null, expected: string | undefined, scope: Scope = {}) {
+    return withTaskLock(this.root, () => {
+      const due = value === null ? null : parseDueDate(value, { setting: true });
+      guardPendingRoute(this.root, id);
+      const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
+      checkHash(bytes, expected);
+      const next = dueText(parseNote(decodeText(bytes)), due);
+      guardedReplace(this.root, task.path, next, hash(bytes));
+      return this.readTask(task.path, task.project)!;
+    });
   }
   private pendingMove(id: string) {
     const journal = pendingRoute(this.root, id);

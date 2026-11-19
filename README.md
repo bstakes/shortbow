@@ -236,9 +236,39 @@ shortbow quiver list --sort priority
 shortbow quiver list --priority 2
 ```
 
-`task` changes only priority and preserves other metadata and body text. Add `--if-match HASH` to reject a stale definition, and `--project <id>` to restrict task lookup. Priority is included in JSON task output when set. Invalid declared priority is diagnosed rather than coerced.
+`task --priority` changes only priority and preserves other metadata and body text. Add `--if-match HASH` to reject a stale definition, and `--project <id>` to restrict task lookup. Priority is included in JSON task output when set. Invalid declared priority is diagnosed rather than coerced.
 
 Default list ordering is unchanged. `--sort priority` sorts numerically ascending, places unset tasks last, and keeps the existing order for ties. `--priority <number>` filters by exact priority without changing ordering. Both flags work with the `list` alias, project selectors, `--all-projects`, and `--all`, and may be combined.
+
+### Task due dates
+
+Due dates are optional `due: YYYY-MM-DD` frontmatter values. They are calendar dates, not timestamps. Edit a stored date directly in Obsidian or use the CLI:
+
+```sh
+shortbow capture --due 5d --json "Review the proposal"
+shortbow task T-ID --due "in 3 months" --if-match HASH
+shortbow task T-ID --clear-due --if-match HASH
+shortbow list --sort due
+shortbow list --overdue
+shortbow list --due-after today --due-before 2mo --sort due
+shortbow list --due-after "2 weeks ago" --due-before yesterday
+```
+
+Put capture options before task text. `task` accepts exactly one metadata operation per call, preserving unrelated metadata and body bytes. Due dates appear in JSON task results and plain-text lists when set. Definition hashes and project-scoped lookup work as for priority.
+
+Date inputs are case-insensitive and resolve once against the machine's local calendar date:
+
+- Explicit dates use `YYYY-MM-DD`, with years 0001 through 9999. Invalid dates are rejected rather than rolled forward.
+- Day words are `today`, `tomorrow`, and `yesterday`.
+- Integer offsets accept `d`, `day`, `days`; `w`, `week`, `weeks`; `mo`, `mos`, `month`, `months`; and `y`, `yr`, `yrs`, `year`, `years`. Examples include `5d`, `1w`, `2mo`, `1y`, and `3 months`. A space before the unit is optional. Use `mo` for months; ambiguous `m` is rejected.
+- Use `in 3 months`, `2 weeks ago`, or signed offsets such as `+5d` and `-1w`. Do not combine a sign with `in` or `ago`. Zero offsets mean today.
+- `next Friday` and `last Friday` accept full weekday names. They mean the first matching weekday strictly after or before today, so next Friday on a Friday is seven days away.
+
+Quote inputs containing spaces. Compound offsets, fractional amounts, times, and arbitrary natural-language text are not supported. Relative values are stored as resolved `YYYY-MM-DD` dates, not expressions. Calendar arithmetic uses `@js-temporal/polyfill` and clamps month/year offsets to the target month's last valid day. January 31 plus one month becomes February 28 or 29; two months becomes March 31.
+
+Capture and `task --due` allow today but reject past dates. Existing dates may become overdue without making the task invalid. Direct frontmatter edits must contain valid absolute dates; relative expressions are CLI input only.
+
+Default list ordering is unchanged. `--sort due` sorts earliest first, undated tasks last, preserving existing order for ties. `--overdue` means strictly before local today. `--due-after` and `--due-before` are inclusive and may be combined, including equal bounds for one day. Reversed bounds are errors. Filters accept the same input grammar, including past dates and past-relative expressions, and exclude undated tasks. All filters intersect, including priority and overdue. Sorting and filters work with `list`, `quiver list`, project selectors, `--all-projects`, and `--all`. Choose one sort mode, `priority` or `due`.
 
 ```sh
 bun run shortbow -- quest "Project Name" --prefix PN [--project custom-id] --json

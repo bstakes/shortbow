@@ -126,6 +126,16 @@ Task frontmatter may contain `priority`, a positive safe integer starting at 1. 
 
 `quiver list` and its `list` alias accept `--sort priority` and `--priority <number>`. Leave default ordering unchanged. Explicit priority sorting is numeric ascending with unset tasks last and existing order preserved for ties. Filtering matches exact numeric priority, excludes unset values, and does not implicitly sort. Both flags combine with existing visibility and project-scope flags and with each other.
 
+## Task due dates
+
+Task frontmatter may contain `due`, a valid YYYY-MM-DD calendar date in years 0001 through 9999. Omission means unset. Validate declared values during discovery, adoption, and mutation; do not coerce relative expressions, timestamps, null, or non-string values. Existing past dates remain valid. Preserve source layout and reject unsafe or duplicate due fields as with priority.
+
+Capture accepts optional `--due <date>`. `task <id> --due <date>` sets or changes the date; `--clear-due` removes it. Task metadata commands accept exactly one of priority set/clear or due set/clear. Due writes use the existing task lock, global ID lookup unless project-scoped, optional definition hash, pending-route guard, internal reread and atomic replacement. Validate capture date input before preparing storage or allocating an ID. Include due in JSON task results and plain-text list rows when set.
+
+Use @js-temporal/polyfill date-only arithmetic behind a shared strict parser. Accept explicit dates; today/tomorrow/yesterday; signed whole-number day/week/month/year offsets using d/day/days, w/week/weeks, mo/mos/month/months, y/yr/yrs/year/years; unsigned offsets prefixed with in or suffixed with ago; and next/last plus a full weekday name. Parsing is case-insensitive and consumes the entire trimmed input. Reject ambiguous m, compound or fractional offsets, time-of-day inputs, and out-of-range dates. Use one local today per operation; store resolved absolute dates. Next/last weekday is strictly after/before today. Month/year offsets clamp to the target month's last day. Setting permits today and rejects past dates, without preventing existing dates from becoming overdue.
+
+Keep default listing order unchanged. --sort due means earliest first, undated last, stable ties. --overdue means strictly before local today. --due-after and --due-before are inclusive, composable date bounds; equal bounds select one day and reversed bounds fail. Filters use the same parser but allow past dates and past-relative expressions. Date filters exclude undated tasks, intersect with other filters, and combine with existing project and completion visibility selectors. Priority sorting remains available as a separate sort mode.
+
 ## Deliberate mutations
 
 - `draw <id> --file <path> [--if-match <definition-hash>] [--danger-mode] [--project <id>] [--json]`

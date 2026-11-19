@@ -13,6 +13,7 @@
     "build": "bun build src/cli.ts --compile --outfile dist/shortbow"
   },
   "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
