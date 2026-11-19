@@ -35,7 +35,7 @@ The prefix must be writable, and its `bin` directory must be on PATH. To uninsta
 
 ## Shell completion
 
-Enable task-ID completion in your shell startup file after installing Shortbow.
+Enable command, subcommand, and task-ID completion in your shell startup file after installing Shortbow.
 
 For zsh, initialize its completion system first:
 
@@ -51,11 +51,13 @@ For Bash:
 source <(shortbow completion bash)
 ```
 
-Suggestions use the current project, resolved from a supported `--project` option, local binding, or configured default. Scope and visibility are read dynamically from the command line. `--all-projects` and `--all` affect suggestions only where the command supports them. Task-ID commands currently do not support those two flags, so completion does not add them or expand their scope. Removed unassigned selectors are not supported.
+Double-tab after `shortbow ` to list commands and aliases, or after a group such as `shortbow quiver ` to list its subcommands. Prefixes work too, such as `shortbow qui<Tab>` and `shortbow quiver l<Tab>`. Command suggestions work without configuration or task storage. Re-run `bun run install:cli` after upgrading the source; existing shell integration calls the updated executable.
+
+Task suggestions use the current project, resolved from a supported `--project` option, local binding, or configured default. Scope and visibility are read dynamically from the command line. `--all-projects` and `--all` affect task suggestions only where the command supports them. Task-ID commands currently do not support those two flags, so completion does not add them or expand their scope. Removed unassigned selectors are not supported.
 
 Static quotes and backslash escapes in selectors are supported, such as `--project "alpha"`. Completion does not evaluate variable or command substitutions in selectors; use a literal project ID.
 
-Only task-ID argument positions are completed, including aliases. Titles are display data; selecting a match inserts only its ID. Zsh shows titles in its completion menu. Bash prints an ID/title legend above its native ID matches because Readline does not support per-match descriptions. Neither setup command edits shell configuration. Completion never prompts or writes task data; unavailable configuration or invalid scope yields no suggestions.
+Commands and subcommands complete only in command positions. Task IDs complete only in task-ID argument positions, including aliases. Descriptions and titles are display data; selecting a match inserts only its command token or ID. Zsh shows descriptions in its completion menu. Bash prints a token/description legend above its native matches because Readline does not support per-match descriptions. Neither setup command edits shell configuration. Completion never prompts or writes task data; unavailable configuration or invalid scope yields no task suggestions.
 
 ## Development
 

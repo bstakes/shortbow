@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { commandGroups, commandKey, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
+import { aliases, allowed, commandGroups, commandKey, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
 import { completionScript } from './completion-shells.ts';
 import { parseNote } from './notes.ts';
 import { Shortbow, type Scope } from './shortbow.ts';
@@ -101,7 +101,26 @@ export function completionTitle(task: { id: string | null; path: string; content
   return displayText(line?.replace(/^#{1,6}\s+/, '') ?? stem) || task.id || '';
 }
 
+function commandCandidates(words: string[], cursor: number): string | null {
+  const group = shellWord(words[1] ?? '');
+  if (cursor !== 1 && !(cursor === 2 && [...commandGroups, 'completion'].includes(group))) return null;
+  // Derive public names and aliases from the same inventory as validation.
+  // The completion protocol itself is internal; only shell modes are offered.
+  const keys = [...Object.keys(allowed), ...Object.keys(discussions), ...Object.keys(aliases), 'completion bash', 'completion zsh'];
+  const preceding = cursor === 1 ? '' : `${group} `;
+  const prefix = shellWord(words[cursor] ?? '');
+  const names = new Set(keys.filter(key => key.startsWith(preceding)).map(key => key.slice(preceding.length).split(' ')[0]!));
+  return [...names].filter(name => name.startsWith(prefix)).sort().map(name => {
+    const key = preceding + name;
+    const description = Object.hasOwn(aliases, key) ? `Alias for ${aliases[key]}` : cursor === 1 ? 'Command' : `${group} subcommand`;
+    return `${name}\t${description}\n`;
+  }).join('');
+}
+
 export function completionCandidates(words: string[], cursor: number, app?: Pick<Shortbow, 'list'>): string {
+  if (!Number.isSafeInteger(cursor) || cursor < 1 || cursor > words.length) return '';
+  const commands = commandCandidates(words, cursor);
+  if (commands !== null) return commands;
   const context = completionContext(words, cursor);
   if (!context?.taskPosition) return '';
   try {

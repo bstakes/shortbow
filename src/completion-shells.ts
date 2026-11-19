@@ -9,8 +9,8 @@ export function completionScript(shell: "bash" | "zsh"): string {
     COMPREPLY+=("$id")
     labels+=("$id  $title")
   done < <("\${COMP_WORDS[0]}" completion candidates "$COMP_CWORD" -- "\${COMP_WORDS[@]}" 2>/dev/null)
-  # Readline cannot attach descriptions to matches. Print an ID/title legend
-  # while leaving matches as IDs for native insertion and cycling.
+  # Readline cannot attach descriptions to matches. Print a token/label legend
+  # while leaving matches as bare tokens for native insertion and cycling.
   if (( \${#COMPREPLY[@]} > 0 )); then
     printf '\\n' >&2
     printf '%s\\n' "\${labels[@]}" >&2

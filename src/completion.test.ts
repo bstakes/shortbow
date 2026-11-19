@@ -1,8 +1,46 @@
 import { describe, expect, test } from 'bun:test';
-import { allowed, discussions } from './commands.ts';
+import { aliases, allowed, commandGroups, discussions } from './commands.ts';
 import { completionCandidates, completionContext, completionTitle } from './completion.ts';
 
 const context = (...args: string[]) => completionContext(['shortbow', ...args], args.length);
+
+const tokens = (words: string[], cursor = words.length - 1) => completionCandidates(words, cursor).trim().split('\n').filter(Boolean).map(row => row.split('\t')[0]);
+
+describe('command name completion', () => {
+  test('offers every public root command and alias without reading task storage', () => {
+    const app = { list: () => { throw new Error('Command names must not read tasks'); } };
+    const rows = completionCandidates(['shortbow', ''], 1, app);
+    const names = rows.trim().split('\n').map(row => row.split('\t')[0]);
+    const expected = [...new Set([...Object.keys(allowed), ...Object.keys(discussions), ...Object.keys(aliases), 'completion'].map(key => key.split(' ')[0]))].sort();
+    expect(names).toEqual(expected);
+    expect(tokens(['shortbow'], 1)).toEqual(expected);
+    expect(tokens(['shortbow', 'qu'])).toEqual(['quest', 'question', 'quiver']);
+    expect(tokens(['shortbow', '"qu'])).toEqual(['quest', 'question', 'quiver']);
+    expect(tokens(['shortbow', 'not-a-command'])).toEqual([]);
+  });
+
+  test('offers only valid subcommands for each group, including aliases and shell modes', () => {
+    const keys = [...Object.keys(allowed), ...Object.keys(discussions), ...Object.keys(aliases)];
+    for (const group of commandGroups) {
+      const expected = [...new Set(keys.filter(key => key.startsWith(`${group} `)).map(key => key.split(' ')[1]))].sort();
+      expect(tokens(['shortbow', group, '']), group).toEqual(expected);
+      expect(tokens(['shortbow', group], 2), group).toEqual(expected);
+    }
+    expect(tokens(['shortbow', 'quiver', 'l'])).toEqual(['list']);
+    expect(tokens(['shortbow', 'artifact', 'a'])).toEqual(['add']);
+    expect(tokens(['shortbow', 'completion', ''])).toEqual(['bash', 'zsh']);
+    expect(tokens(['shortbow', 'completion', 'z'])).toEqual(['zsh']);
+    expect(tokens(['shortbow', 'quiver', 'unknown'])).toEqual([]);
+  });
+
+  test('does not leak command names into operands, text or option values', () => {
+    for (const words of [['shortbow', 'capture', 'qu'], ['shortbow', 'nock', '--project', 'qu'], ['shortbow', 'quiver', 'add', 'qu'], ['shortbow', 'config', 'set', 'qu'], ['shortbow', 'unknown', 'qu'], ['shortbow', 'completion', 'zsh', 'qu']]) {
+      expect(tokens(words)).toEqual([]);
+    }
+    expect(tokens(['shortbow', 'qu', 'list'], 1)).toEqual(['quest', 'question', 'quiver']);
+    expect(tokens(['shortbow', 'quiver', 'l', '--all'], 2)).toEqual(['list']);
+  });
+});
 
 describe('completion command context', () => {
   test('all task commands and aliases complete their first operand only', () => {
@@ -15,7 +53,7 @@ describe('completion command context', () => {
   });
 
   test('unrelated operands, command names, option names and values have no task matches', () => {
-    for (const args of [[], [''], ['artifact', ''], ['question', ''], ['quiver', 'list', ''], ['list', ''], ['quest', ''], ['adopt', ''], ['capture', ''], ['nock', '--p'], ['nock', '--project', ''], ['draw', '--file', 'T-'], ['question', 'reply', 'T-EX00001', '001', 'q1', 'T-']]) {
+    for (const args of [[], ['quiver', 'list', ''], ['list', ''], ['quest', ''], ['adopt', ''], ['capture', ''], ['nock', '--p'], ['nock', '--project', ''], ['draw', '--file', 'T-'], ['question', 'reply', 'T-EX00001', '001', 'q1', 'T-']]) {
       expect(completionCandidates(['shortbow', ...args], args.length), args.join(' ')).toBe('');
     }
   });
