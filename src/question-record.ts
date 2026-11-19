@@ -187,8 +187,8 @@ export function parseGroup(content: string, group: string, path: string, digest:
       apply(questions, entries, { ...header, text });
       if (header.type === 'ask') {
         const copyable = `\n${template(header.question)}\n`;
-        if (!body.startsWith(copyable, at)) integrity(`missing reply template for ${header.question}`);
-        at += copyable.length;
+        // The empty sample is guidance, not recorded discussion history.
+        if (body.startsWith(copyable, at)) at += copyable.length;
       }
       continue;
     }

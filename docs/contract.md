@@ -190,7 +190,7 @@ A nonempty group is resolved iff all questions are resolved. Project question st
 
 ### Obsidian replies
 
-With every ask the CLI supplies an inert fenced, prefilled template for that question. The user copies the three lines (not the enclosing fence) beneath that question's latest discussion entry, before the next question heading, while the question is open and the note unsealed:
+With every ask the CLI supplies an inert fenced, prefilled template for that question. While the question is open and the note unsealed, the user can fill in the sample and remove its enclosing code fences in place. No replacement empty template is required. Alternatively, copy the three lines without the enclosing fence beneath that question's latest discussion entry, before the next question heading:
 
 ```markdown
 <!-- shortbow:reply question=q1 -->

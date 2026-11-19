@@ -72,7 +72,7 @@ Keep the discussion in `questions-nnn.md` and decisions in the seals and digest.
 
 ### Obsidian and mobile replies
 
-New discussion notes use headings such as `## q1: Short question title`, with replies and resolutions grouped beneath their question in chronological order. For an open question in an unsealed group, the user copies the CLI's prefilled fenced template beneath that question's latest discussion entry, before the next question heading, without the fence:
+New discussion notes use headings such as `## q1: Short question title`, with replies and resolutions grouped beneath their question in chronological order. For an open question in an unsealed group, the user can fill in the CLI's prefilled sample and remove its code fences in place. The empty sample is optional, so no replacement is needed. Alternatively, copy the template without the fence beneath that question's latest discussion entry, before the next question heading:
 
 ```markdown
 <!-- shortbow:reply question=q1 -->

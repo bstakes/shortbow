@@ -67,3 +67,40 @@ test('inserted Markdown cannot absorb the next question heading into an HTML blo
   expect(body).toContain('</div>\n\n## q2: Errors?');
   expect(parse(body).entries.find(e => e.id === 'e003')!.text).toBe(text);
 });
+
+
+const replySample = (question: string) => `\`\`\`markdown\n<!-- shortbow:reply question=${question} -->\nAnswer:\n<!-- /shortbow:reply -->\n\`\`\``;
+
+test('reply samples may be removed without weakening recorded-entry validation', () => {
+  const body = asked().body.replace(replySample('q1'), '').replace(replySample('q2'), '');
+  expect(parse(body).entries.map(e => e.id)).toEqual(['e001', 'e002']);
+  expect(() => parse(body.replace('\nFormats?\n', '\nChanged question\n'))).toThrow(/body length/);
+  expect(() => parse(body.replace('"id":"e002"', '"id":"e003"'))).toThrow(/missing CLI entry/);
+  expect(() => parse(body + '\nUnexpected prose\n')).toThrow(/unexpected discussion content/);
+});
+
+test('unfenced samples become replies in place and survive resolution without a replacement sample', () => {
+  for (const answer of ['Answer: CSV', 'Answer:\nCSV\n\n~~~markdown\n<!-- /shortbow:reply -->\n~~~']) {
+    const reply = replySample('q1').slice('```markdown\n'.length, -'\n```'.length).replace('Answer:', answer);
+    const body = asked().body.replace(replySample('q1'), reply);
+    const synced = parse(body);
+    const mobile = synced.entries.find(e => e.type === 'reply')!;
+    expect(mobile.text).toBe(answer.replace(/^Answer:\s?/, ''));
+    expect(synced.entries.map(e => e.type)).toEqual(['ask', 'reply', 'ask']);
+    const resolved = parse(appendEntries(synced, [{ ...entry('e003', 'q1', 'resolve'), from: [mobile.id] }]));
+    expect(resolved.entries.find(e => e.id === mobile.id)).toEqual(mobile);
+    expect(resolved.body).toContain(reply);
+    expect(resolved.body).not.toContain(replySample('q1'));
+    expect(resolved.questions[0]!.status).toBe('resolved');
+    const late = resolved.body.replace('\n## q2:', `\n${reply}\n\n## q2:`);
+    expect(() => parse(late)).toThrow(/resolved question/);
+  }
+});
+
+test('empty unfenced samples are inert but malformed replies still fail', () => {
+  const reply = replySample('q1').slice('```markdown\n'.length, -'\n```'.length);
+  const body = asked().body.replace(replySample('q1'), reply);
+  expect(parse(body).entries).toHaveLength(2);
+  expect(() => parse(body.replace('Answer:\n<!-- /shortbow:reply -->', 'Answer: CSV'))).toThrow(/unclosed mobile reply/);
+  expect(() => parse(body.replace('Answer:', 'CSV'))).toThrow(/expected Answer:/);
+});

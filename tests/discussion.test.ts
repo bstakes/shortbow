@@ -100,13 +100,14 @@ test('question headings keep interleaved replies, resolutions and reopenings wit
   expect(state().warnings).toEqual([]);
 });
 
-test('mobile replies beneath an earlier question retain IDs and bytes when CLI entries follow', () => {
+test('unfencing an in-place sample retains reply IDs and bytes through CLI writes and sealing', () => {
   const asked = json('hone', task.id, '--json', '--batch', '--file', file('batch.json', JSON.stringify({ questions: [
     { text: 'Which formats?' }, { text: 'What about errors?' },
   ] })));
   const original = content(asked.path);
-  const mobileBlock = '\n<!-- shortbow:reply question=q1 -->\nAnswer: CSV from my phone\n<!-- /shortbow:reply -->\n\n';
-  writeFileSync(asked.path, original.replace('\n## q2:', mobileBlock + '## q2:'));
+  const sample = /```markdown\n([\s\S]*?)\n```/.exec(original)!;
+  const mobileBlock = sample[1]!.replace('Answer:', 'Answer: CSV from my phone');
+  writeFileSync(asked.path, original.replace(sample[0], mobileBlock));
   const synced = show();
   const mobile = synced.entries.find((entry: { text: string }) => entry.text === 'CSV from my phone');
   expect(mobile.id).toMatch(/^m-/);
