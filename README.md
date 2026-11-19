@@ -33,6 +33,30 @@ bun run install:cli --prefix /your/prefix  # installs /your/prefix/bin/shortbow
 
 The prefix must be writable, and its `bin` directory must be on PATH. To uninstall, remove the installed `shortbow` executable. Configuration and task files are left untouched.
 
+## Shell completion
+
+Enable task-ID completion in your shell startup file after installing Shortbow.
+
+For zsh, initialize its completion system first:
+
+```sh
+autoload -Uz compinit
+compinit
+source <(shortbow completion zsh)
+```
+
+For Bash:
+
+```sh
+source <(shortbow completion bash)
+```
+
+Suggestions use the current project, resolved from a supported `--project` option, local binding, or configured default. Scope and visibility are read dynamically from the command line. `--all-projects` and `--all` affect suggestions only where the command supports them. Task-ID commands currently do not support those two flags, so completion does not add them or expand their scope. Removed unassigned selectors are not supported.
+
+Static quotes and backslash escapes in selectors are supported, such as `--project "alpha"`. Completion does not evaluate variable or command substitutions in selectors; use a literal project ID.
+
+Only task-ID argument positions are completed, including aliases. Titles are display data; selecting a match inserts only its ID. Zsh shows titles in its completion menu. Bash prints an ID/title legend above its native ID matches because Readline does not support per-match descriptions. Neither setup command edits shell configuration. Completion never prompts or writes task data; unavailable configuration or invalid scope yields no suggestions.
+
 ## Development
 
 ```sh

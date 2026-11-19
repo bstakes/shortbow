@@ -1,0 +1,132 @@
+import { basename } from 'node:path';
+import { commandGroups, commandKey, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
+import { completionScript } from './completion-shells.ts';
+import { parseNote } from './notes.ts';
+import { Shortbow, type Scope } from './shortbow.ts';
+import { fail } from './storage.ts';
+
+export interface CompletionContext {
+  key: string;
+  taskPosition: boolean;
+  prefix: string;
+  scope: Scope;
+  allProjects: boolean;
+  all: boolean;
+}
+
+// COMP_WORDS and zsh words retain syntactic quotes and escapes. Strip only
+// those static delimiters. Never eval, expand variables, or run substitutions.
+function shellWord(word: string): string {
+  let result = '', quote = '';
+  for (let i = 0; i < word.length; i++) {
+    const char = word[i]!;
+    if (quote === "'") {
+      if (char === "'") quote = '';
+      else result += char;
+    } else if (char === '\\' && i + 1 < word.length) {
+      const next = word[i + 1]!;
+      if (!quote || '$`"\\\n'.includes(next)) {
+        if (next !== '\n') result += next;
+        i++;
+      } else result += char;
+    } else if (char === quote) quote = '';
+    else if (!quote && (char === "'" || char === '"')) quote = char;
+    else result += char;
+  }
+  return result;
+}
+
+// Parse only context, never inputs or required write operands. Options share the
+// executable's command metadata, so completion cannot grant unsupported scope.
+export function completionContext(words: string[], cursor: number): CompletionContext | null {
+  if (!Number.isSafeInteger(cursor) || cursor < 1 || cursor > words.length) return null;
+  words = words.map(shellWord);
+  if (cursor === words.length) words.push('');
+  const command = words[1];
+  if (!command || cursor <= 1) return null;
+  const grouped = commandGroups.includes(command);
+  if (grouped && cursor <= 2) return null;
+  const key = commandKey(command, grouped ? words[2] : undefined);
+  const allowed = optionsFor(key);
+  if (!allowed) return null;
+  const options: Record<string, string | boolean> = {};
+  const seen = new Set<string>();
+  let operands = 0, literal = false, taskPosition = false;
+  const discussion = Object.hasOwn(discussions, key) ? discussions[key] : undefined;
+  const textAfter = key === 'quiver add' ? 0 : discussion?.content === 'text' ? discussion.operands : undefined;
+  for (let i = grouped ? 3 : 2; i < words.length; i++) {
+    const word = words[i]!;
+    if (!literal && word === '--') {
+      if (i === cursor) return null;
+      literal = true;
+      continue;
+    }
+    if (!literal && word.startsWith('--')) {
+      if (i === cursor) return null;
+      const option = word.slice(2);
+      if (!allowed.includes(option) || (seen.has(option) && !repeatable.has(option))) return null;
+      seen.add(option);
+      if (flags.has(option)) options[option] = true;
+      else if (valued.has(option) || repeatable.has(option)) {
+        const value = words[i + 1];
+        if (i + 1 === cursor || value === undefined || value.startsWith('--')) return null;
+        options[option] = value;
+        i++;
+      } else return null;
+    } else {
+      if (i === cursor) taskPosition = operands === 0 && takesTaskId(key);
+      operands++;
+      // Text beyond required discussion operands is not parsed as options.
+      if (textAfter !== undefined && operands > textAfter) break;
+    }
+  }
+  return {
+    key, taskPosition, prefix: words[cursor]!,
+    // Route's --project selects the destination, not the source task scope.
+    scope: key !== 'route' && typeof options.project === 'string' ? { project: options.project } : {},
+    allProjects: options['all-projects'] === true,
+    all: options.all === true,
+  };
+}
+
+function displayText(text: string): string {
+  return text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function completionTitle(task: { id: string | null; path: string; content: string }): string {
+  const stem = basename(task.path, '.md');
+  if (stem.toLowerCase() !== task.id?.toLowerCase()) return displayText(stem) || task.id || '';
+  const body = task.content.slice(parseNote(task.content).end);
+  const line = body.split(/\r?\n/).map(line => line.trim()).find(line => line && !line.startsWith('<!--') && !/^#{1,6}\s+(Original capture|Current brief)$/i.test(line));
+  return displayText(line?.replace(/^#{1,6}\s+/, '') ?? stem) || task.id || '';
+}
+
+export function completionCandidates(words: string[], cursor: number, app?: Pick<Shortbow, 'list'>): string {
+  const context = completionContext(words, cursor);
+  if (!context?.taskPosition) return '';
+  try {
+    const tasks = (app ?? new Shortbow()).list(context.scope, context.allProjects, context.all);
+    const counts = new Map<string, number>();
+    for (const task of tasks) if (task.id) counts.set(task.id, (counts.get(task.id) ?? 0) + 1);
+    return tasks.filter(task => task.id && /^T-[A-Za-z0-9_-]+$/.test(task.id) && counts.get(task.id) === 1 && task.id.startsWith(context.prefix))
+      .sort((a, b) => a.id!.localeCompare(b.id!))
+      .map(task => `${task.id}\t${completionTitle(task)}\n`).join('');
+  } catch {
+    // Tab completion must not prompt, initialize configuration, or print errors
+    // into the data stream when storage or scope cannot be read.
+    return '';
+  }
+}
+
+export function runCompletion(args: string[]): void {
+  const [mode, index, separator, ...words] = args;
+  if ((mode === 'bash' || mode === 'zsh') && args.length === 1) {
+    process.stdout.write(completionScript(mode));
+    return;
+  }
+  if (mode === 'candidates' && index !== undefined && /^(0|[1-9][0-9]*)$/.test(index) && separator === '--') {
+    process.stdout.write(completionCandidates(words, Number(index)));
+    return;
+  }
+  fail('Usage: shortbow completion bash|zsh | candidates <cursor> -- <shell words>', 2);
+}

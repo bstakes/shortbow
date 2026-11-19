@@ -6,6 +6,8 @@ import { Failure, fail } from './storage.ts';
 import { decodeText } from './notes.ts';
 import type { Discussion } from './discussion.ts';
 import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
+import { commandGroups, commandKey, discussions, flags, valued, repeatable as repeatableOptions, optionsFor } from './commands.ts';
+import { runCompletion } from './completion.ts';
 
 const usage = `Usage: shortbow <command> [options]
 
@@ -23,6 +25,7 @@ Commands:
   quiver add [--filename <name>] [--due <date>] [<text> | --stdin | --file <path>]
                                         Capture a task
   quiver list [--all] [--all-projects]   List open tasks, or all with --all
+  completion bash|zsh                   Print shell integration to source
   nock <id>                             Load a task, its context and decisions
   task <id> (--priority <number> | --clear-priority | --due <date> | --clear-due)
             [--if-match <hash>]          Set or clear task metadata
@@ -128,14 +131,12 @@ export interface Options extends Scope {
 }
 function parse(args: string[], textAfter?: number) {
   const options: Options = {}, positional: string[] = [];
-  const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode', 'clear-priority', 'clear-due', 'overdue', 'batch']);
-  const valued = new Set(['project', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root', 'priority', 'sort', 'due', 'due-before', 'due-after', 'group', 'title', 'speaker', 'source-hash', 'sources-file']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
-      const repeatable = key === 'reconsiders' || key === 'from' || key === 'supersedes';
+      const repeatable = repeatableOptions.has(key);
       if (!repeatable && !flags.has(key) && !valued.has(key)) fail(`Unknown option: ${arg}`, 2);
       if (!repeatable && Object.hasOwn(options, key)) fail(`Repeated option: ${arg}`, 2);
       if (flags.has(key)) Object.assign(options, { [key]: true });
@@ -143,7 +144,7 @@ function parse(args: string[], textAfter?: number) {
         const value = args[i + 1];
         if (value === undefined || value.startsWith('--')) fail(`Missing value for ${arg}`, 2);
         i++;
-        if (repeatable) (options[key] ??= []).push(value);
+        if (repeatable) (options[key as 'reconsiders' | 'from' | 'supersedes'] ??= []).push(value);
         else Object.assign(options, { [key]: value });
       }
     } else {
@@ -159,23 +160,6 @@ export function input(options: Options, positional: string[] = [], binary = fals
   const bytes = options.stdin ? readFileSync(0) : options.file !== undefined ? readFileSync(options.file) : Buffer.from(positional.join(' '));
   return binary ? bytes : decodeText(bytes);
 }
-const scoped = ['json', 'project'];
-const discussionInput = ['stdin', 'file'];
-const questionWriteOptions = [...scoped, ...discussionInput, 'if-match', 'speaker'];
-const sealOptions = [...scoped, ...discussionInput, 'source-hash'];
-const discussions: Record<string, { operands: number; optionalOperand?: boolean; content?: 'text' | 'stream'; options: string[] }> = {
-  hone: { operands: 1, content: 'text', options: [...questionWriteOptions, 'group', 'title', 'batch', 'reconsiders'] },
-  'question list': { operands: 1, options: scoped },
-  'question show': { operands: 2, optionalOperand: true, options: scoped },
-  'question reply': { operands: 3, content: 'text', options: questionWriteOptions },
-  'question resolve': { operands: 3, content: 'text', options: [...questionWriteOptions, 'from', 'supersedes'] },
-  'question reopen': { operands: 3, content: 'text', options: questionWriteOptions },
-  'decision seal': { operands: 2, content: 'stream', options: sealOptions },
-  'decision correct': { operands: 2, content: 'stream', options: [...sealOptions, 'if-match'] },
-  'decision sources': { operands: 1, options: scoped },
-  'decision digest': { operands: 1, content: 'stream', options: [...scoped, ...discussionInput, 'if-match', 'sources-file'] },
-  'decision show': { operands: 1, optionalOperand: true, options: scoped },
-};
 
 function discussionCommand(app: Shortbow, key: string, p: string[], o: Options, text: string, snapshot: string | undefined) {
   const [task, group, question] = p;
@@ -308,32 +292,15 @@ function printDiscussionResult(key: string, result: unknown) {
 async function main() {
   const args = process.argv.slice(2), command = args.shift();
   if (!command) fail('Usage: shortbow <command> [options]', 2);
-  if (command === '--help') { console.log(usage); return; }
-  const commandGroups = ['config', 'project', 'artifact', 'quiver', 'question', 'decision'];
+  if (command === '--help' || (command === 'completion' && args.length === 1 && args[0] === '--help')) { console.log(usage); return; }
+  if (command === 'completion') { runCompletion(args); return; }
   const sub = commandGroups.includes(command) && args[0] !== '--help' ? args.shift() : undefined;
-  const aliases: Record<string, string> = { capture: 'quiver add', list: 'quiver list', show: 'nock', update: 'draw', 'artifact add': 'fletch' };
-  const requested = sub === undefined ? command : `${command} ${sub}`;
-  const key = Object.hasOwn(aliases, requested) ? aliases[requested]! : requested;
+  const key = commandKey(command, sub);
   const discussion = Object.hasOwn(discussions, key) ? discussions[key] : undefined;
   const textAfter = key === 'quiver add' ? 0 : discussion?.content === 'text' ? discussion.operands : undefined;
   const { options: o, positional: p } = parse(args, textAfter);
   if (o.help && commandGroups.includes(key)) { console.log(usage); return; }
-  const allowed: Record<string, string[]> = {
-    init: ['json', 'work-root'],
-    'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
-    'project link': ['json', 'replace'],
-    quest: ['json', 'project', 'prefix', 'link', 'outcome', 'milestone'],
-    'quiver add': ['json', 'project', 'stdin', 'file', 'filename', 'due'], 'quiver list': [...scoped, 'all-projects', 'all', 'sort', 'priority', 'overdue', 'due-before', 'due-after'], nock: scoped,
-    task: [...scoped, 'priority', 'clear-priority', 'due', 'clear-due', 'if-match'],
-    adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
-    checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
-    fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
-    'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
-    done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: ['json', 'project', 'if-match'],
-    archive: ['json', 'project', 'all-projects'],
-    healer: ['json', 'project', 'all-projects'],
-  };
-  const commandOptions = discussion?.options ?? (Object.hasOwn(allowed, key) ? allowed[key] : undefined);
+  const commandOptions = optionsFor(key);
   if (!commandOptions) fail('Unknown command', 2);
   if (o.help) { console.log(usage); return; }
   for (const option of Object.keys(o)) if (!commandOptions.includes(option)) fail(`Option --${option} is not valid for ${key}`, 2);
