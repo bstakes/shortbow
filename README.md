@@ -188,9 +188,13 @@ shortbow question show T-SB00001 001 --json
 
 Use `question list <task>` for group status and `question show <task> <group> [<question>]` for exchanges, reply IDs, and the whole group-file hash. A reply does not resolve a question. Record the user’s answer faithfully, then record the accepted outcome explicitly. To discuss a resolved question again in an unsealed group, use `question reopen <task> <group> <question> --if-match <hash>` with an explanation. If pausing, put what is awaited and the next useful action in the checkpoint, not a copy of the discussion.
 
+New discussion notes group each question under a level-2 heading such as `## q1: Short question title`. Replies, resolutions, and reopenings stay beneath their question in chronological order. Entry IDs remain a group-wide sequence even though related entries appear together.
+
+Heading titles come from the first nonempty question line, with a leading Markdown heading marker removed, whitespace collapsed, and long titles shortened to 80 characters. The full question text is unchanged. `question show` returns entries in document order, grouped by question for new notes. Existing flat notes remain readable and keep their layout on subsequent writes; there is no migration.
+
 #### Reply in Obsidian (including mobile)
 
-Each ask includes its own fenced template with the question ID prefilled. While the question is open and the group unsealed, copy the three lines (not the fence) to the end of `questions-nnn.md`:
+Each ask includes its own fenced template with the question ID prefilled. While the question is open and the group unsealed, copy the three lines (not the fence) beneath that question's latest discussion entry in `questions-nnn.md`, before the next question heading:
 
 ```markdown
 <!-- shortbow:reply question=q1 -->

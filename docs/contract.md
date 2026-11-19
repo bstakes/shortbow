@@ -174,15 +174,15 @@ Create files lazily inside the existing filename-stem support folder (e.g. `task
 
 | File | Role |
 | --- | --- |
-| `questions-nnn.md` | Append-only chronological questions, replies, accepted resolutions and reopenings; derived YAML metadata |
+| `questions-nnn.md` | Question-grouped discussion history, chronological within each question; derived YAML metadata |
 | `sealed-nnn.md` | Published agent summary of the matching group, with CLI-managed provenance |
 | `decision-digest.md` | Agent synthesis of all published seals, with CLI-managed source manifest |
 | `resume.md` | Existing execution checkpoint, not a decision record |
 | Task definition (outside support) | Requested outcome, scope, constraints, and completion criteria; update via `draw` |
 
-Allocate the next unused group number under the task lock, never reusing a number. IDs have at least three digits (`001`, `002`, …, `1000`); numbering conveys no decision precedence. Questions use stable group-local IDs such as `q1`, `q2`. CLI entries use a separate chronological sequence `e001`, `e002`, … . Use relative, same-task references and keep source bytes independent of current paths and project names.
+Allocate the next unused group number under the task lock, never reusing a number. IDs have at least three digits (`001`, `002`, …, `1000`); numbering conveys no decision precedence. Questions use stable group-local IDs such as `q1`, `q2`. New discussion notes use level-2 headings such as `## q1: Short question title`, with replies, resolutions, and reopenings under the corresponding question in chronological order. CLI entries use a separate group-wide chronological sequence `e001`, `e002`, …, independent of their grouped display positions. Use relative, same-task references and keep source bytes independent of current paths and project names. No migration or bulk regrouping of existing notes is required.
 
-The body, not frontmatter, is authoritative. Each CLI entry has a hidden `<!-- shortbow:entry {…} -->` marker on its own line containing JSON metadata (`id`, `question`, `type`, `speaker`, UTC `timestamp`, applicable references, and `length` in UTF-16 code units). After a blank line, the exact Markdown runs for that many code units. Neither the separator nor the newline after the payload is part of the text. The CLI uses the length to read the payload without treating any headings or marker-like text as new entries. Guarded writes preserve earlier body bytes and refresh derived frontmatter. Reads do not rewrite the file. `healer` validates records and reports issues.
+The body, not frontmatter, is authoritative. Each CLI entry has a hidden `<!-- shortbow:entry {…} -->` marker on its own line containing JSON metadata (`id`, `question`, `type`, `speaker`, UTC `timestamp`, applicable references, and `length` in UTF-16 code units). After a blank line, the exact Markdown runs for that many code units. Neither the separator nor the newline after the payload is part of the text. The CLI uses the length to read the payload without treating any headings or marker-like text as new entries. Guarded writes insert new entries at the end of their question's discussion, preserve existing entry and reply bytes, and refresh derived frontmatter. Reads retain discussion order within each question. Reads do not rewrite the file. `healer` validates records and reports issues.
 
 Each `ask` starts an open question. A `reply` adds evidence but does not resolve it. `resolve` requires accepted-answer text and can cite prior entries from the same question via `--from`. `reopen` requires an explanation, clears the current resolution and its supersession claims, and keeps all history. Reject redundant resolve and reopen events. `--speaker user|agent|unknown` defaults to `unknown` and records attribution, not an authenticated identity. An agent records the user's answer faithfully and writes its own concise resolution separately.
 
@@ -190,7 +190,7 @@ A nonempty group is resolved iff all questions are resolved. Project question st
 
 ### Obsidian replies
 
-With every ask the CLI supplies an inert fenced, prefilled template for that question. The user copies the three lines (not the enclosing fence) to the end of the unsealed note while the question is open:
+With every ask the CLI supplies an inert fenced, prefilled template for that question. The user copies the three lines (not the enclosing fence) beneath that question's latest discussion entry, before the next question heading, while the question is open and the note unsealed:
 
 ```markdown
 <!-- shortbow:reply question=q1 -->
@@ -200,7 +200,7 @@ Answer:
 
 Keep the markers on their own lines and fill in only the answer, inline after `Answer:` or beneath it, inside the markers. Marker-like lines inside backtick or tilde fenced code are literal; the reserved closing marker outside fences is structural. Fenced templates and empty answers are not recorded replies. Append a fresh copy for further answers; do not edit earlier entries. The block implies user attribution and needs no YAML edits, ID, timestamp, or mobile CLI.
 
-During ordinary reads, derive `m-<SHA256>-<occurrence>` IDs. Hash the UTF-8 encoding of the question ID, a NUL separator, and the recorded answer text; count occurrences of that hash in body order, starting at 1 within each group. Repeated identical replies have distinct IDs; repeated reads, later appends, and moves preserve existing IDs. Authored time is unknown; never substitute template, filesystem, or sync time. Preserve chronological body order. `question show` and `nock` discover valid synced replies without import, expose their IDs and the updated whole-file hash, and `question resolve --from` accepts those IDs. The agent re-reads after sync and uses the existing reply rather than recording a duplicate. Diagnose malformed or duplicate-ID records without discarding user text.
+During ordinary reads, derive `m-<SHA256>-<occurrence>` IDs. Hash the UTF-8 encoding of the question ID, a NUL separator, and the recorded answer text; count occurrences of that hash in body order, starting at 1 within each group. Repeated identical replies have distinct IDs; repeated reads, later appends, and moves preserve existing IDs. Authored time is unknown; never substitute template, filesystem, or sync time. Preserve chronological order within each question. `question show` and `nock` discover valid synced replies without import, expose their IDs and the updated whole-file hash, and `question resolve --from` accepts those IDs. The agent re-reads after sync and uses the existing reply rather than recording a duplicate. Diagnose malformed or duplicate-ID records without discarding user text.
 
 ### Command syntax
 

@@ -35,6 +35,13 @@ const replyStart = (question: string) => `<!-- shortbow:reply question=${questio
 const replyEnd = '<!-- /shortbow:reply -->';
 const template = (question: string) => `\`\`\`markdown\n${replyStart(question)}\nAnswer:\n${replyEnd}\n\`\`\``;
 
+function questionHeading(question: string, text: string) {
+  const firstLine = text.trim().split(/\r?\n/).find(line => line.trim()) ?? question;
+  const title = firstLine.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/\s+/g, ' ').trim();
+  const short = [...title];
+  return `## ${question}: ${short.length > 80 ? short.slice(0, 77).join('') + '...' : title}`;
+}
+
 export function integrity(message: string): never { return fail(`Integrity error: ${message}`, 4); }
 export function requireGroupId(id: string) { if (!groupId(id)) fail('Invalid question group ID', 2); }
 export function speaker(value = 'unknown'): Speaker {
@@ -80,21 +87,21 @@ function apply(questions: Map<string, Question>, entries: Map<string, Entry>, en
   entries.set(entry.id, entry);
 }
 
-function readHeader(line: string, expectedId: string): Omit<Entry, 'text'> & { length: number } {
+function readHeader(line: string): Omit<Entry, 'text'> & { length: number } {
   let v: unknown;
   try { v = JSON.parse(line); } catch { integrity('malformed CLI entry header'); }
   const type = object(v) ? v.type : undefined;
   const extras = type === 'ask' ? ['reconsiders'] : type === 'resolve' ? ['from', 'supersedes'] : [];
   const allowed = ['id', 'question', 'type', 'speaker', 'timestamp', 'length', ...extras];
-  if (!object(v) || Object.keys(v).some(key => !allowed.includes(key)) || v.id !== expectedId ||
+  if (!object(v) || Object.keys(v).some(key => !allowed.includes(key)) || typeof v.id !== 'string' || !/^e\d{3,}$/.test(v.id) ||
       typeof v.question !== 'string' || !/^q[1-9]\d*$/.test(v.question) ||
       typeof type !== 'string' || !['ask', 'reply', 'resolve', 'reopen'].includes(type) ||
       typeof v.speaker !== 'string' || !speakerValues.includes(v.speaker) ||
       typeof v.timestamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v.timestamp) || !Number.isFinite(Date.parse(v.timestamp)) ||
-      typeof v.length !== 'number' || !Number.isSafeInteger(v.length) || v.length <= 0) integrity(`invalid CLI entry header; expected ${expectedId}`);
+      typeof v.length !== 'number' || !Number.isSafeInteger(v.length) || v.length <= 0) integrity('invalid CLI entry header');
   for (const key of extras) if (Object.hasOwn(v, key)) {
     const refs = v[key];
-    if (!strings(refs) || new Set(refs).size !== refs.length || (key !== 'from' && refs.some(ref => !decisionRef.test(ref)))) integrity(`invalid ${key} references in ${expectedId}`);
+    if (!strings(refs) || new Set(refs).size !== refs.length || (key !== 'from' && refs.some(ref => !decisionRef.test(ref)))) integrity(`invalid ${key} references in ${v.id}`);
   }
   return v as unknown as ReturnType<typeof readHeader>;
 }
@@ -137,20 +144,46 @@ export function parseGroup(content: string, group: string, path: string, digest:
       (metadata.title !== undefined && (typeof metadata.title !== 'string' || !metadata.title.trim() || /[\r\n]/.test(metadata.title)))) integrity('invalid question file identity or title');
   const title = (metadata.title as string | undefined) ?? null;
   const body = content.slice(note.end), questions = new Map<string, Question>(), entries = new Map<string, Entry>();
-  const mobile = new Map<string, number>();
-  let at = 0, cliCount = 0;
+  const mobile = new Map<string, number>(), sectionEnds = new Map<string, number>();
+  const cliIds = new Set<string>(), lastIds = new Map<string, number>();
+  let at = 0, cliCount = 0, lastAsk = 0, section: string | undefined, pendingHeading: string | undefined;
   while (at < body.length) {
     const line = lineAt(body, at);
+    const lineStart = at;
     at = line.next;
     if (!line.text.trim()) continue;
+    const heading = /^## (q[1-9]\d*): .+$/.exec(line.text);
+    if (heading) {
+      if (pendingHeading || sectionEnds.has(heading[1]!) || questions.has(heading[1]!)) integrity('invalid or repeated question heading');
+      if (!section && entries.size) integrity('cannot mix flat and grouped discussion entries');
+      if (section) sectionEnds.set(section, lineStart);
+      section = heading[1]!;
+      sectionEnds.set(section, body.length);
+      pendingHeading = line.text;
+      continue;
+    }
     if (line.text.startsWith(entryStart) && line.text.endsWith(' -->')) {
-      const { length, ...header } = readHeader(line.text.slice(entryStart.length, -4), `e${numberId(++cliCount)}`);
+      const { length, ...header } = readHeader(line.text.slice(entryStart.length, -4));
+      cliCount++;
+      if (cliIds.has(header.id)) integrity(`duplicate entry ID ${header.id}`);
+      cliIds.add(header.id);
+      const sequence = Number(header.id.slice(1));
+      if (!Number.isSafeInteger(sequence) || header.id !== `e${numberId(sequence)}` || sequence <= (lastIds.get(header.question) ?? 0)) integrity(`invalid CLI entry order for ${header.id}`);
+      lastIds.set(header.question, sequence);
+      if (header.type === 'ask') {
+        if (sequence <= lastAsk) integrity('question asks are not in creation order');
+        lastAsk = sequence;
+      }
+      if (!section && header.id !== `e${numberId(cliCount)}`) integrity('invalid flat CLI entry order');
+      if (section && (header.question !== section || (pendingHeading ? header.type !== 'ask' : header.type === 'ask'))) integrity('entry does not match its question heading');
       if (body[at] !== '\n') integrity(`missing Markdown separator for ${header.id}`);
       at++;
       const text = body.slice(at, at + length);
       at += length;
       if (!text.trim() || text.length !== length || body[at] !== '\n') integrity(`invalid Markdown body length for ${header.id}`);
       at++;
+      if (pendingHeading && pendingHeading !== questionHeading(header.question, text)) integrity('question heading does not match its ask');
+      pendingHeading = undefined;
       apply(questions, entries, { ...header, text });
       if (header.type === 'ask') {
         const copyable = `\n${template(header.question)}\n`;
@@ -162,6 +195,7 @@ export function parseGroup(content: string, group: string, path: string, digest:
     const opening = /^<!-- shortbow:reply question=(q[1-9]\d*) -->$/.exec(line.text);
     if (opening) {
       const question = opening[1]!;
+      if (pendingHeading || (section && question !== section)) integrity('mobile reply does not match its question heading');
       const answer = readMobile(body, at, question);
       at = answer.next;
       if (answer.text.trim()) {
@@ -173,6 +207,8 @@ export function parseGroup(content: string, group: string, path: string, digest:
     }
     integrity(`unexpected discussion content near line ${content.slice(0, note.end + at).split('\n').length - 1}; check entry markers and preserve the original text`);
   }
+  if (pendingHeading) integrity('question heading is missing its ask');
+  for (let n = 1; n <= cliCount; n++) if (!cliIds.has(`e${numberId(n)}`)) integrity(`missing CLI entry e${numberId(n)}`);
   if (!questions.size) integrity('question group is empty');
   const all = [...questions.values()];
   const status: Status = all.every(q => q.status === 'resolved') ? 'resolved' : 'open';
@@ -186,7 +222,7 @@ export function parseGroup(content: string, group: string, path: string, digest:
     const stored = current[id];
     return !object(stored) || Object.keys(stored).length !== Object.keys(q).length || stored.status !== q.status || stored.resolution !== q.resolution;
   });
-  return { group, path, hash: digest, content, body, title, questions: all, entries: [...entries.values()], status, cliCount,
+  return { group, path, hash: digest, content, body, title, questions: all, entries: [...entries.values()], status, cliCount, sectionEnds,
     warnings: stale ? [`${path}: Derived question metadata is stale or malformed; using discussion history.`] : [] };
 }
 export type QuestionGroup = ReturnType<typeof parseGroup>;
@@ -195,13 +231,23 @@ function projections(questions: Pick<Question, 'id' | 'status' | 'resolution'>[]
   return Object.fromEntries(questions.map(q => [q.id, { status: q.status, ...(q.resolution ? { resolution: q.resolution.id } : {}) }]));
 }
 
-export function appendEntries(previous: string, appended: Entry[]) {
-  let body = previous;
+export function appendEntries(previous: QuestionGroup | undefined, appended: Entry[]) {
+  let body = previous?.body ?? '';
+  const grouped = !previous || previous.sectionEnds.size > 0;
+  const insertions = new Map<number, string>();
   for (const entry of appended) {
     const { text, ...metadata } = entry;
     const header = JSON.stringify({ ...metadata, length: text.length }).replaceAll('-->', '--\\u003e');
-    body += `${body.endsWith('\n') || !body ? '\n' : '\n\n'}${entryStart}${header} -->\n\n${text}\n`;
-    if (entry.type === 'ask') body += `\n${template(entry.question)}\n`;
+    const at = grouped && entry.type !== 'ask' ? previous?.sectionEnds.get(entry.question) : body.length;
+    if (at === undefined) integrity(`missing question section for ${entry.question}`);
+    let block = `\n${grouped && entry.type === 'ask' ? questionHeading(entry.question, text) + '\n\n' : ''}${entryStart}${header} -->\n\n${text}\n`;
+    if (entry.type === 'ask') block += `\n${template(entry.question)}\n`;
+    else block += '\n'; // Separate a following heading from Markdown such as HTML blocks.
+    insertions.set(at, (insertions.get(at) ?? '') + block);
+  }
+  for (const [at, block] of [...insertions].sort(([a], [b]) => b - a)) {
+    const separator = at > 0 && body[at - 1] !== '\n' ? '\n' : '';
+    body = body.slice(0, at) + separator + block + body.slice(at);
   }
   return body;
 }

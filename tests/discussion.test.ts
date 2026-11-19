@@ -61,7 +61,7 @@ test('atomic batch, exact Markdown framing, independent lifecycle, and completio
   expect(more.questions.map((q: { entry_id: string }) => q.entry_id)).toEqual(['e003', 'e004']);
   expect(body(content(first.path)).startsWith(body(old))).toBe(true);
   const reply = json('question', 'reply', task.id, '001', 'q1', '--json', '--if-match', more.hash, '--speaker', 'user', 'My reply', '--file', 'literal');
-  expect(show().entries.at(-1).text).toBe('My reply --file literal');
+  expect(show('001', 'q1').entries.at(-1).text).toBe('My reply --file literal');
   expect(reply.status).toBe('open');
   let write = resolveQ('q1', reply.hash, '001', '--from', 'e005');
   refuses(/already resolved/, 'question', 'reply', task.id, '001', 'q1', '--if-match', write.hash, 'Extra');
@@ -72,6 +72,55 @@ test('atomic batch, exact Markdown framing, independent lifecycle, and completio
   expect(state().groups[0]).toMatchObject({ status: 'resolved', sealing: 'unsealed' });
   expect(json('done', task.id, '--json', '--if-match', task.hash).done).toBe(true);
   refuses(/reopen the task/i, 'hone', task.id, 'One more');
+});
+
+test('question headings keep interleaved replies, resolutions and reopenings with their question', () => {
+  const asked = json('hone', task.id, '--json', '--batch', '--file', file('batch.json', JSON.stringify({ questions: [
+    { text: 'Which formats?\n\nKeep the original question body.' },
+    { text: 'How should errors be handled?' },
+  ] })));
+  const original = content(asked.path);
+  expect(original).toContain('\n## q1: Which formats?\n');
+  expect(original).toContain('\n## q2: How should errors be handled?\n');
+  const q2Block = original.slice(original.indexOf('\n## q2:'));
+  const reply = json('question', 'reply', task.id, '001', 'q1', '--json', '--if-match', asked.hash, 'CSV only');
+  expect(content(asked.path).endsWith(q2Block)).toBe(true);
+  expect(content(asked.path).indexOf('CSV only')).toBeLessThan(content(asked.path).indexOf('\n## q2:'));
+  const resolved = resolveQ('q1', reply.hash, '001', '--from', reply.entry_id);
+  const reopened = json('question', 'reopen', task.id, '001', 'q1', '--json', '--if-match', resolved.hash, 'Consider JSON too');
+  const secondReply = json('question', 'reply', task.id, '001', 'q2', '--json', '--if-match', reopened.hash, 'Stop on errors');
+  const added = hone('Another question?', '--group', '001', '--if-match', secondReply.hash);
+  expect(added.entry_id).toBe('e007');
+  const written = content(asked.path);
+  expect(written.indexOf('Consider JSON too')).toBeLessThan(written.indexOf('\n## q2:'));
+  expect(written.indexOf('Stop on errors')).toBeGreaterThan(written.indexOf('\n## q2:'));
+  expect(written.indexOf('Stop on errors')).toBeLessThan(written.indexOf('\n## q3:'));
+  expect(show('001', 'q1').entries.map((entry: { type: string }) => entry.type)).toEqual(['ask', 'reply', 'resolve', 'reopen']);
+  expect(show().questions.map((q: { status: string }) => q.status)).toEqual(['open', 'open', 'open']);
+  expect(state().warnings).toEqual([]);
+});
+
+test('mobile replies beneath an earlier question retain IDs and bytes when CLI entries follow', () => {
+  const asked = json('hone', task.id, '--json', '--batch', '--file', file('batch.json', JSON.stringify({ questions: [
+    { text: 'Which formats?' }, { text: 'What about errors?' },
+  ] })));
+  const original = content(asked.path);
+  const mobileBlock = '\n<!-- shortbow:reply question=q1 -->\nAnswer: CSV from my phone\n<!-- /shortbow:reply -->\n\n';
+  writeFileSync(asked.path, original.replace('\n## q2:', mobileBlock + '## q2:'));
+  const synced = show();
+  const mobile = synced.entries.find((entry: { text: string }) => entry.text === 'CSV from my phone');
+  expect(mobile.id).toMatch(/^m-/);
+  const resolved = resolveQ('q1', synced.hash, '001', '--from', mobile.id);
+  const written = content(asked.path);
+  expect(written).toContain(mobileBlock.trim());
+  expect(written.indexOf('CSV from my phone')).toBeLessThan(written.indexOf('Accepted answer'));
+  expect(written.indexOf('Accepted answer')).toBeLessThan(written.indexOf('\n## q2:'));
+  expect(show('001', 'q1').entries.map((entry: { id: string }) => entry.id)).toEqual(['e001', mobile.id, resolved.entry_id]);
+  const done = resolveQ('q2', resolved.hash);
+  const beforeSeal = content(asked.path);
+  seal(done);
+  expect(content(asked.path)).toBe(beforeSeal);
+  expect(state().warnings).toEqual([]);
 });
 
 test('Obsidian appends need only answer text and give durable reply IDs and stale guards', () => {

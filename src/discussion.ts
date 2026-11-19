@@ -141,7 +141,7 @@ export class Discussion {
 
   private save(group: string, title: string | null, old: QuestionGroup | undefined, entries: Entry[]) {
     const path = safePath(this.root, join(this.folder, questionName(group)));
-    const content = questionFile(group, title, path, appendEntries(old?.body ?? '', entries));
+    const content = questionFile(group, title, path, appendEntries(old, entries));
     const updated = parseGroup(content, group, path, hash(content));
     this.ensureOwner();
     if (old) guardedReplace(this.root, path, content, old.hash);
