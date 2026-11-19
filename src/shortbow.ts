@@ -10,6 +10,9 @@ import { assertTaskNameAvailable, healTaskFilenames, taskFilename } from './task
 import { ensureSupportOwner, resolveSupport, supportDirectory } from './task-support.ts';
 
 import { guardPendingRoute, pendingRoute, preflightSupport, supportContainer, resumeRoute, startRoute, type RouteHook } from './route.ts';
+import { Discussion } from './discussion.ts';
+import { managedFilename, managedKinds } from './question-record.ts';
+import { withTaskLock } from './task-lock.ts';
 
 export interface Scope { project?: string }
 export interface Task { id: string | null; done: boolean; priority?: number; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
@@ -105,6 +108,13 @@ function markerSnapshot(root: string) {
   return { value: value as Record<string, unknown>, hash: hash(bytes) };
 }
 function marker(root: string) { return markerSnapshot(root)?.value ?? null; }
+function managedArtifact(bytes: Uint8Array) {
+  // Binary artifacts and unrelated prose stay opaque; valid managed frontmatter is reserved.
+  const prefix = Buffer.from(bytes.subarray(0, 5)).toString();
+  if (!prefix.startsWith('---\n') && prefix !== '---\r\n') return false;
+  try { return managedKinds.has(String(parseNote(decodeText(bytes)).metadata.kind)); }
+  catch { return false; }
+}
 export class Shortbow {
   constructor(public root = configShow().work_root, private readonly defaultProject?: string) {}
   private configuredDefault() {
@@ -238,6 +248,9 @@ export class Shortbow {
     return { name: title, project, prefix, path, tasks_path: folder, archive_path: archive, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
   healer(scope: Scope = {}, allProjects = false) {
+    return withTaskLock(this.root, () => this.healLocked(scope, allProjects));
+  }
+  private healLocked(scope: Scope, allProjects: boolean) {
     this.checkScope(scope, allProjects);
     // Resolve routing normally, but let the report diagnose missing/unsafe briefs.
     const selectedProject = allProjects ? undefined : this.resolveProject(scope);
@@ -281,6 +294,13 @@ export class Shortbow {
         for (const path of missing) { ensure(this.root, path); report.created.push(path); }
         if (missingBase) { create(this.root, base, tasksBase); report.created.push(base); }
         healTaskFilenames(this.root, folders, report);
+        for (const task of this.identityTasks(report.project)) {
+          if (task.id === null) continue;
+          try {
+            guardPendingRoute(this.root, task.id);
+            report.issues.push(...this.discussionFor(task).overview().warnings);
+          } catch (error) { report.issues.push(`${task.path}: ${(error as Error).message}`); }
+        }
       } catch (error) { report.issues.push(error instanceof Error ? error.message : String(error)); }
     }
     return selected.map(({ report }) => report);
@@ -288,6 +308,7 @@ export class Shortbow {
   capture(text: string, scope: Scope & { filename?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
     const filename = scope.filename === undefined ? undefined : taskFilename(scope.filename);
+    if (filename !== undefined && managedFilename.test(filename)) fail('Reserved discussion or decision filename', 2);
     const project = this.destination(scope);
     const folder = this.prepare(project);
     if (filename !== undefined) assertTaskNameAvailable(this.root, [folder, this.folder(project, true)], filename);
@@ -396,6 +417,9 @@ export class Shortbow {
     return tasks[0]!;
   }
   load(id: string, scope: Scope = {}) {
+    return withTaskLock(this.root, () => this.loadLocked(id, scope));
+  }
+  private loadLocked(id: string, scope: Scope) {
     const task = this.find(id, scope);
     const context = (path: string | null): string | null => {
       if (path === null) return null;
@@ -408,9 +432,34 @@ export class Shortbow {
         return null;
       }
     };
-    return { ...task, project_content: context(task.project_path), checkpoint_content: context(task.checkpoint_path) };
+    let discussion: ReturnType<Discussion['overview']>;
+    try {
+      guardPendingRoute(this.root, id);
+      discussion = this.discussionFor(task).overview();
+    } catch (error) {
+      discussion = { groups: [], digest: null, coverage: { status: 'invalid', missing: [], new: [], changed: [] },
+        warnings: [`${task.path}: Cannot verify task discussion: ${(error as Error).message}`], invalid: [] };
+    }
+    const hasDiscussion = discussion.groups.length || discussion.digest || discussion.warnings.length;
+    return { ...task, project_content: context(task.project_path), checkpoint_content: context(task.checkpoint_path), ...(hasDiscussion ? { discussion } : {}) };
+  }
+  private discussionFor(task: Task) {
+    const folder = this.ownedDirectory(resolveSupport(this.root, task.path, task.id!));
+    supportContainer(this.root, folder);
+    return new Discussion(this.root, folder, task.id!, () => ensureSupportOwner(this.root, folder, task.id!), task.done);
+  }
+  discussion<T>(id: string, scope: Scope, operation: (store: Discussion) => T, options: { write: boolean }) {
+    return withTaskLock(this.root, () => {
+      const task = this.find(id, scope);
+      guardPendingRoute(this.root, id);
+      if (options.write) this.checkTaskName(task.path, task.project, id);
+      return operation(this.discussionFor(task));
+    });
   }
   adopt(path: string, expected: string | undefined) {
+    return withTaskLock(this.root, () => this.adoptLocked(path, expected));
+  }
+  private adoptLocked(path: string, expected: string | undefined) {
     if (!expected) fail('--if-match is required', 2);
     path = resolve(path);
     safePath(this.root, path);
@@ -420,6 +469,7 @@ export class Shortbow {
     if (!basename(path).endsWith('.md')) fail('Adoption requires Markdown');
     const bytes = readOwned(this.root, path); checkHash(bytes, expected, true);
     const note = parseNote(decodeText(bytes));
+    if (managedFilename.test(basename(path)) || managedKinds.has(String(note.metadata.kind))) fail('Cannot adopt a managed discussion or decision note', 2);
     const storedId = note.metadata.id;
     if (storedId !== undefined) {
       if (typeof storedId !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(storedId)) fail('Invalid identity');
@@ -434,6 +484,9 @@ export class Shortbow {
     return this.readTask(path, project)!;
   }
   update(id: string, brief: string, expected: string | undefined, scope: Scope = {}, dangerMode = false) {
+    return withTaskLock(this.root, () => this.updateLocked(id, brief, expected, scope, dangerMode));
+  }
+  private updateLocked(id: string, brief: string, expected: string | undefined, scope: Scope, dangerMode: boolean) {
     if (!expected && (!dangerMode || expected !== undefined)) fail('--if-match is required', 2);
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
@@ -443,6 +496,9 @@ export class Shortbow {
     return this.readTask(task.path, task.project)!;
   }
   setPriority(id: string, priority: number | null, expected: string | undefined, scope: Scope = {}) {
+    return withTaskLock(this.root, () => this.setPriorityLocked(id, priority, expected, scope));
+  }
+  private setPriorityLocked(id: string, priority: number | null, expected: string | undefined, scope: Scope) {
     if (priority !== null) validatePriority(priority);
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
@@ -486,6 +542,9 @@ export class Shortbow {
     return this.readTask(path, task.project)!;
   }
   complete(id: string, done: boolean, expected: string | undefined, scope: Scope = {}, hook?: RouteHook) {
+    return withTaskLock(this.root, () => this.completeLocked(id, done, expected, scope, hook));
+  }
+  private completeLocked(id: string, done: boolean, expected: string | undefined, scope: Scope, hook?: RouteHook) {
     const operation = done ? 'archive' : 'reopen';
     const pending = this.pendingMove(id);
     if (pending && pending.operation !== operation) guardPendingRoute(this.root, id);
@@ -494,10 +553,14 @@ export class Shortbow {
     if (resumed) return this.readTask(resumed, task.project)!;
     const bytes = readOwned(this.root, task.path);
     checkHash(bytes, expected);
+    if (done) this.discussionFor(task).requireResolved();
     const next = completionText(parseNote(decodeText(bytes)), done);
     return this.relocateCompletion({ ...task, hash: hash(bytes) }, done, next, hook);
   }
   archive(scope: Scope = {}, allProjects = false, hook?: RouteHook) {
+    return withTaskLock(this.root, () => this.archiveLocked(scope, allProjects, hook));
+  }
+  private archiveLocked(scope: Scope, allProjects: boolean, hook?: RouteHook) {
     const projects = this.selectedProjects(scope, allProjects);
     const results: Task[] = [];
     // A definition may already be archived while its interruption journal remains.
@@ -546,6 +609,9 @@ export class Shortbow {
     return safePath(this.root, join(support, name));
   }
   checkpoint(id: string, bytes: Uint8Array, expected: string | undefined, scope: Scope = {}) {
+    return withTaskLock(this.root, () => this.checkpointLocked(id, bytes, expected, scope));
+  }
+  private checkpointLocked(id: string, bytes: Uint8Array, expected: string | undefined, scope: Scope) {
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), path = this.supportPath(task, 'resume.md');
     if (existsSync(path)) {
@@ -564,6 +630,10 @@ export class Shortbow {
     return task.artifacts.map(path => ({ name: basename(path), path, hash: hash(readOwned(this.root, path)) }));
   }
   artifactWrite(id: string, name: string, bytes: Uint8Array, replace: boolean, expected: string | undefined, scope: Scope = {}) {
+    return withTaskLock(this.root, () => this.artifactWriteLocked(id, name, bytes, replace, expected, scope));
+  }
+  private artifactWriteLocked(id: string, name: string, bytes: Uint8Array, replace: boolean, expected: string | undefined, scope: Scope) {
+    if (managedFilename.test(name) || managedArtifact(bytes)) fail('Reserved discussion or decision artifact', 2);
     if (name.toLowerCase() === 'resume.md') fail('resume.md is reserved for checkpoint commands', 2);
     guardPendingRoute(this.root, id);
     const task = this.find(id, scope), path = this.supportPath(task, name);
@@ -571,6 +641,7 @@ export class Shortbow {
       if (!expected) fail('--if-match is required', 2);
       if (!existsSync(path)) fail('Artifact does not exist', 3);
       const old = readOwned(this.root, path); checkHash(old, expected, true);
+      if (managedArtifact(old)) fail('Cannot replace a managed discussion or decision artifact', 2);
       ensureSupportOwner(this.root, dirname(path), id);
       guardedReplace(this.root, path, bytes, hash(old));
     } else {
@@ -581,6 +652,9 @@ export class Shortbow {
     return { path, hash: hash(bytes) };
   }
   route(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
+    return withTaskLock(this.root, () => this.routeLocked(id, scope, expected, hook));
+  }
+  private routeLocked(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
     if (scope.project === undefined) fail('Route requires an explicit --project destination', 2);
     if (!expected) fail('--if-match is required', 2);

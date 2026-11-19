@@ -53,6 +53,33 @@ Use the definition hash returned by `nock`. Supply brief text, not replacement f
 
 `draw` and its `update` alias require `--if-match` unless `--danger-mode` is explicit. Use the hash by default. Only omit it when the user explicitly requests the override, for example `shortbow draw <id> --file <brief-path> --danger-mode --json`. This can overwrite a brief changed since your last read. A supplied hash is still checked with the override. Internal reread, atomic replacement, route recovery, ownership, and filesystem checks remain in force. Other commands reject `--danger-mode`; never use it to retry a stale-hash error.
 
+## Questions and decisions
+
+Use this workflow when the installed CLI advertises `hone`, `question`, and `decision`. If the commands are unavailable, report that rather than writing managed files yourself.
+
+1. Start or resume with `shortbow nock <task> --json`. Check the definition, project context, worktree, checkpoint, digest coverage, and open and resolved-but-unsealed questions. Report invalid records and warnings even when `nock` succeeds. Follow up on question records marked as required reading. Check pending accepted answers and supersessions before relying on a digest. Open questions need not block unrelated work.
+2. Ask with `shortbow hone <task> --title <text> --speaker agent --json "Question text"`. To add to an unsealed group, use `--group <nnn> --if-match <question-file-hash>` instead of `--title`. A plain input is one question. For several independent questions, use `--batch --file <path>` or `--batch --stdin` with a JSON object like `{"questions":[{"text":"Which formats?"},{"text":"How should invalid rows be handled?"}]}`. Batch returns each assigned question/entry ID and the final group hash. Put options before positional text and choose exactly one content source.
+3. Inspect groups with `shortbow question list <task> --json` and exchanges with `shortbow question show <task> <group> [<question>] --json`. For an answer received in the harness, use `shortbow question reply <task> <group> <question> --if-match <hash> --speaker user --json "User's answer"`. Attribute answers faithfully; an agent proposal is not a user answer. If the user replies in Obsidian, use the synced entry instead of duplicating it.
+4. Record an explicit accepted answer with `shortbow question resolve <task> <group> <question> --if-match <hash> --from <reply-id> --speaker agent --json "Accepted answer"`. `--from` is optional and repeatable. A reply alone does not resolve a question. Each write uses the current full group-file hash; use the returned hash for subsequent writes. To reply again to a resolved question in an unsealed group, first use `shortbow question reopen <task> <group> <question> --if-match <hash> --json "Reason for reopening"`. Keep questions open while waiting on answers.
+5. For a resolved group, read the complete record and write a summary body in a temporary file. Include all accepted answers, constraints, exceptions and useful rationale, citing stable references like `001/q1/e004`. Publish with `shortbow decision seal <task> <group> --file <summary-path> --source-hash <question-file-hash> --json` using the exact version read. Sealing leaves the source unchanged and bars further discussion writes. Reopening the task does not unseal it.
+6. Save `shortbow decision sources <task> --json` to a temporary snapshot file. Synthesize **all** supplied sealed summaries, not just the most recent one or the previous digest. Run `shortbow decision digest <task> --file <digest-path> --sources-file <snapshot-path> --json`; for replacement, also pass `--if-match <digest-hash>` from the snapshot. A failure does not undo a seal or erase a previous digest. Re-read and reconcile stale inputs before retrying; never just attach fresh hashes to old prose. Use `shortbow decision show <task> [<group>] --json` to read the digest or an individual seal.
+
+To change a sealed decision, create a new group with `hone <task> --reconsiders <decision-ref>` and resolve with `question resolve <task> <group> <question> --supersedes <decision-ref>` alongside the normal text and guard options. Reconsidering alone is not replacement. In a batch, put `reconsiders` arrays on individual items. Keep unaffected decisions and ask about conflicts rather than inferring precedence from group order. If only the summary was wrong, use `shortbow decision correct <task> <group> --file <summary-path> --source-hash <original-question-hash> --if-match <current-seal-hash> --json`, then rebuild the digest.
+
+Keep the discussion in `questions-nnn.md` and decisions in the seals and digest. Update the brief with `draw` when accepted answers change requirements, scope, or done criteria. Use `checkpoint` for what exists, awaited question IDs, and the next useful action; do not duplicate the discussion there.
+
+### Obsidian and mobile replies
+
+For an open question in an unsealed group, the user copies the CLI’s prefilled fenced template from that ask to the end of the same note, without the fence:
+
+```markdown
+<!-- shortbow:reply question=q1 -->
+Answer:
+<!-- /shortbow:reply -->
+```
+
+Fill in only the answer after `Answer:` or below it, inside the markers. Keep the markers on their own lines. Marker-like lines in backtick or tilde fenced code are literal; the reserved closing line outside fences ends the reply. Append a new block for each contribution, leaving earlier replies intact. No YAML, ID, timestamp, import step, or mobile CLI is needed. After sync, re-read the record for the actual file hash and `m-<SHA256>-<occurrence>` reply ID; authored time is unknown. Use the existing ID with `question resolve --from` rather than duplicating the reply. If a late edit reaches sealed history, report the integrity failure and preserve the answer; there is no direct automated recovery. Do not discard the edit, unseal the group, or bless a new source hash.
+
 ## Do the work
 
 When asked to proceed, load the latest task context and follow its agreed brief. Use the repository's instructions and tools to implement and verify the work. Shortbow stores task records; it does not run tests, agents, or commits.
@@ -78,7 +105,7 @@ Artifact names must be single filenames. `resume.md` is reserved for checkpoints
 
 Check the task and project's completion conditions. Do not mark work done just because a brief was saved or code was written. For coding tasks, run the required verification and commit if the completion conditions require it. Leave research or planning tasks open until the user accepts them or marks them done.
 
-Reload the definition, check that the result still meets the current task, then complete it:
+Reload with `nock` and check that the result meets the current task and accepted decisions. Where durable Q&A is available, `done` blocks on open questions or unverifiable question state; seals and a current digest are not required. Reconcile any material mismatch in the brief, then complete it:
 
 ```sh
 shortbow done <id> --if-match <definition-hash> --json
@@ -88,6 +115,8 @@ This marks the task done and archives its definition and support folder. Report 
 
 ## Write safely
 
-Use CLI commands for task writes rather than editing managed notes or moving their folders by hand. Use the relevant file's hash for existing-file writes. On a stale error, reread and reconcile changes before retrying; do not just swap in a new hash. Avoid simultaneous writers, including edits on another synced device.
+Use CLI commands for task writes rather than editing managed notes or moving their folders by hand. Do not use generic writers for `questions-nnn.md`, `sealed-nnn.md`, or `decision-digest.md`. The prefilled Obsidian reply path is for humans, not an agent write bypass. Use the relevant file's hash for existing-file writes. On a stale error, reread and reconcile changes before retrying; do not just swap in a new hash. Avoid simultaneous writers, including edits on another synced device.
+
+With durable Q&A, the CLI uses one transient advisory lock at `<work_root>/.shortbow-task-lock` for local task writes, moves, and consistent reads. Busy is a conflict; retry after the active command finishes. Stale-lock recovery is manual only, after verifying no Shortbow process is active. It is not an iCloud lock.
 
 Ask before moving tasks, changing project bindings, or sweeping archives unless the user requested it. Use `shortbow --help` for adoption, routing, reopening, project setup, and repair commands. Do not bypass safety errors or delete recovery journals.

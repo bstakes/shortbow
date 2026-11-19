@@ -165,6 +165,66 @@ Existing names remain aliases: `list` for `quiver list`, `capture` for `quiver a
 
 Use `quiver add --filename "Import preview.md" "Add a preview before importing"` to save `import-preview.md`, with the matching default Obsidian title `import-preview`. The `.md` extension is optional. Names become lowercase kebab-case, with camel-case boundaries split, accents removed, and punctuation or whitespace replaced by hyphens. Non-Latin letters and numbers remain. Without the flag, the filename uses the lowercase task ID, such as `t-sb00001.md`. Supply a single visible filename, not a path; blank names, leading dots, control characters, names without letters or numbers, and extensions other than `.md` are rejected. Task names must be unique across both `tasks/` and `archive/` within a project, including occupied support names. The same name is allowed in different projects. Collisions fail without overwriting or automatic suffixes. IDs and task text stay unchanged. The flag also works with `--stdin`, `--file`, and the `capture` alias.
 
+### Durable questions and decisions
+
+This section describes the agreed workflow. Check `shortbow --help` for availability in your installed version. See the [contract](docs/contract.md#durable-questions-and-decisions) for the full syntax and record format. Capture, task IDs, project discovery, and the `tasks/` and `archive/` layout are unchanged. Shortbow saves and validates records; the agent conducts the conversation and writes summaries.
+
+Next to `tasks/import-preview.md`, Shortbow creates support files only as needed under `tasks/import-preview/`: `questions-001.md` is the discussion history, `sealed-001.md` summarizes its accepted answers, and `decision-digest.md` synthesizes all published seals for the task. Keep requirements in the task definition (`draw`) and execution status and next steps in `resume.md` (`checkpoint`). These are managed files, not generic artifacts: do not write them via `fletch`, `artifact add/replace`, or `adopt`.
+
+#### Ask and resolve
+
+Start or resume with `shortbow nock T-SB00001 --json`. Read the brief, checkpoint, question state, and digest coverage; check the actual worktree before relying on an old checkpoint. `nock` warns and exposes invalid question or decision records without blocking task load. Inspect open questions, new replies, and accepted but unsealed answers before relying on a digest. Open questions do not prevent unrelated work.
+
+Use `hone` to start a group or add to an existing unsealed group with `--group <nnn> --if-match <question-file-hash>`. A plain Markdown input is one question. For several independent questions, save a payload like `{"questions":[{"text":"Which formats should we support?"},{"text":"Should invalid rows stop import?"}]}` to `questions.json` and use `shortbow hone T-SB00001 --title "Import behavior" --batch --file questions.json --json`. A batch creates or appends all questions atomically and returns each ID and one final file hash. Options go before positional text; use exactly one of text, `--stdin`, or `--file`, and use only stdin or file with `--batch`.
+
+For a single-question example, assume the first command creates group `001` and question `q1`. Substitute hashes actually returned by each command for `H1`, `H2`, and `H3`:
+
+```sh
+shortbow hone T-SB00001 --title "Import behavior" --speaker agent --json "Which formats should we support?"
+shortbow question reply T-SB00001 001 q1 --if-match H1 --speaker user --json "CSV only for the first release."
+shortbow question resolve T-SB00001 001 q1 --if-match H2 --from e002 --speaker agent --json "Support CSV only in the first release."
+shortbow question show T-SB00001 001 --json
+```
+
+Use `question list <task>` for group status and `question show <task> <group> [<question>]` for exchanges, reply IDs, and the whole group-file hash. A reply does not resolve a question. Record the user’s answer faithfully, then record the accepted outcome explicitly. To discuss a resolved question again in an unsealed group, use `question reopen <task> <group> <question> --if-match <hash>` with an explanation. If pausing, put what is awaited and the next useful action in the checkpoint, not a copy of the discussion.
+
+#### Reply in Obsidian (including mobile)
+
+Each ask includes its own fenced template with the question ID prefilled. While the question is open and the group unsealed, copy the three lines (not the fence) to the end of `questions-nnn.md`:
+
+```markdown
+<!-- shortbow:reply question=q1 -->
+Answer:
+<!-- /shortbow:reply -->
+```
+
+Fill in the answer inline after `Answer:` or on lines beneath it, inside the markers. Keep both marker lines intact. Marker-like lines inside backtick or tilde fenced code are literal; the closing marker outside fences ends the reply. Append another copy for each further reply. Empty answers are ignored. No ID, timestamp, YAML change, or mobile CLI is needed. Shortbow derives a stable `m-<SHA256>-<occurrence>` ID for each reply (even identical replies get different IDs) and leaves authored time unknown.
+
+Leave the question open while waiting for a reply. After sync, re-read with `question show` or `nock`, use the refreshed file hash and existing reply ID with `question resolve --from`, and do not record a second copy with `question reply`.
+
+#### Seal, synthesize, and finish
+
+Read the complete resolved group and write a temporary summary body to `seal-summary.md`, citing the final resolution references (e.g. `001/q1/e003`) and preserving constraints and exceptions. `H3` is the full question-file hash of the version summarized; the seal leaves those source bytes unchanged.
+
+```sh
+shortbow decision seal T-SB00001 001 --file seal-summary.md --source-hash H3
+shortbow decision sources T-SB00001 --json > decision-sources.json
+# Read the entire snapshot and write the synthesized Markdown body to digest.md.
+shortbow decision digest T-SB00001 --file digest.md --sources-file decision-sources.json
+```
+
+Keep candidate files outside managed task storage. Rebuild the digest from all published seals, not just the newest seal and previous digest. For replacement, add `--if-match` with the digest hash from the snapshot. Read the digest with `decision show <task>`, or a seal with `decision show <task> <group>`. A failed digest write leaves any previous digest and the new seal intact; re-read and reconcile before retrying. Current coverage means the digest covers published seals, not that all questions are settled.
+
+If a sealed summary misstates the unchanged discussion, use `decision correct <task> <group> --file <path> --source-hash <question-hash> --if-match <seal-hash>` and rebuild the digest. To change an accepted decision, start a new group with `hone <task> --reconsiders <decision-ref>` and explicitly replace the old decision with `question resolve <task> <group> <question> --supersedes <decision-ref>` alongside the usual text and guard options. Reconsideration alone does not replace a decision. Preserve unaffected conclusions; clarify conflicts rather than picking the newest answer. Sealed groups cannot be reopened, even by reopening the task.
+
+Update the definition with `draw` when answers change scope or completion criteria. Verify the result against the brief and accepted answers before `done`: open questions or unverifiable question state block completion; seals and a current digest are **not** required. Archiving, routing and reopening preserve question history and seals.
+
+#### Local coordination and recovery
+
+Shortbow uses a transient advisory lock at `<work_root>/.shortbow-task-lock` for task updates, moves, and reads that need a consistent snapshot. A busy lock returns exit code 3. After a crash, remove a leftover lock only after verifying that no Shortbow process is active. Leave move journals intact.
+
+The lock does not coordinate iCloud clients. If a delayed mobile reply lands after sealing, Shortbow reports the source-hash mismatch and preserves the reply text; there is no direct automated recovery. Keep both the history and the late reply for manual reconciliation. Do not discard the reply, unseal the group, or replace a recorded source hash to silence the error.
+
 ### Task priority
 
 Priority is optional numeric frontmatter, such as `priority: 1`. Use positive safe integers, starting at 1. Lower numbers mean higher priority. Edit the property directly in Obsidian or use the CLI:

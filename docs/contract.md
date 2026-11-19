@@ -85,7 +85,7 @@ Exit codes:
 - 0: completed.
 - 1: filesystem, configuration, parsing, or other operational failure. Never claim a failed save succeeded.
 - 2: invalid invocation or missing input.
-- 3: stale content, existing destination, conflicting binding, or ambiguous identity.
+- 3: stale content, existing destination, conflicting binding, ambiguous identity, or a busy task lock.
 
 JSON errors may go to stderr, but stdout must contain no success value on failure. Healer's exit-1 per-project report is an explicit exception, not a claim that all repairs succeeded. Capture success exposes `id`, `path`, its resolved `project` ID, and `hash`. `quiver list` returns an array; `nock` returns a task with loaded context. Write results expose their actual saved `path` and `hash`.
 
@@ -150,9 +150,127 @@ Checkpoint and artifact operations resolve support beside the actual definition,
 
 `fletch` adds supporting material such as research, examples, screenshots, or evidence. It copies bytes without moving the source and fails on an existing destination. Replacement remains explicit and hash-guarded through `artifact replace`. Support binary data and stdin text. Use safe single filenames, rejecting absolute paths, traversal, nested paths, and symlink escapes. Reserve `resume.md` exclusively for checkpoint commands and `.shortbow-task-id` for internal support ownership. Artifact listing returns an array of `{ name, path, hash }`; checkpoint remains discoverable via `nock`.
 
-Done sets `done: true` and moves a project definition and its optional `<task-filename-stem>/` support folder from `tasks/` into the sibling `archive/`. Reopen restores both to `tasks/` and sets `done: false`. Preserve the filename and all definition content other than the completion field, and preserve support contents. Repeating the desired completion state is safe. Honor a supplied hash and re-read even when no hash was supplied. Never change the definition's request or checkpoint as a side effect.
+Done sets `done: true` and moves a project definition and its optional `<task-filename-stem>/` support folder from `tasks/` into the sibling `archive/`. Reopen restores both to `tasks/` and sets `done: false`. Preserve the filename and all definition content other than the completion field, and preserve support contents. Repeating the desired completion state is safe. Before completing, `done` must verify the task’s question state as specified below. Honor a supplied hash and re-read even when no hash was supplied. Never change the definition's request or checkpoint as a side effect.
 
 Route requires an existing prefix-bearing destination project and preserves ID, prefix, filename, definition bytes, and support bytes. A task's prefix identifies its allocating project, not necessarily its current folder. Archived tasks route into the destination project's `archive/`, retaining their archived location. Validate project-owned journal paths during recovery. Never edit the repo marker. Preflight collisions, preserve retries, and retain enough evidence to recover interruptions without losing the only copy. This is a local filesystem operation, not a synchronization service.
+
+## Durable questions and decisions
+
+This section is the implementation target for the Q&A extension. The CLI records and validates; the agent asks, records attributed answers, decides what to clarify, and authors summaries. The task still has only boolean `done`. Commands use existing explicit task-ID lookup, project scope and `--json`; there is no global active task.
+
+### Task-local records
+
+Create files lazily inside the existing filename-stem support folder (e.g. `tasks/import-preview/` beside `tasks/import-preview.md`). There is no per-group subdirectory.
+
+| File | Role |
+| --- | --- |
+| `questions-nnn.md` | Append-only chronological questions, replies, accepted resolutions and reopenings; derived YAML metadata |
+| `sealed-nnn.md` | Published agent summary of the matching group, with CLI-managed provenance |
+| `decision-digest.md` | Agent synthesis of all published seals, with CLI-managed source manifest |
+| `resume.md` | Existing execution checkpoint, not a decision record |
+| Task definition (outside support) | Requested outcome, scope, constraints, and completion criteria; update via `draw` |
+
+Allocate the next unused group number under the task lock, never reusing a number. IDs have at least three digits (`001`, `002`, …, `1000`); numbering conveys no decision precedence. Questions use stable group-local IDs such as `q1`, `q2`. CLI entries use a separate chronological sequence `e001`, `e002`, … . Use relative, same-task references and keep source bytes independent of current paths and project names.
+
+The body, not frontmatter, is authoritative. Each CLI entry has a hidden `<!-- shortbow:entry {…} -->` marker on its own line containing JSON metadata (`id`, `question`, `type`, `speaker`, UTC `timestamp`, applicable references, and `length` in UTF-16 code units). After a blank line, the exact Markdown runs for that many code units. Neither the separator nor the newline after the payload is part of the text. The CLI uses the length to read the payload without treating any headings or marker-like text as new entries. Guarded writes preserve earlier body bytes and refresh derived frontmatter. Reads do not rewrite the file. `healer` validates records and reports issues.
+
+Each `ask` starts an open question. A `reply` adds evidence but does not resolve it. `resolve` requires accepted-answer text and can cite prior entries from the same question via `--from`. `reopen` requires an explanation, clears the current resolution and its supersession claims, and keeps all history. Reject redundant resolve and reopen events. `--speaker user|agent|unknown` defaults to `unknown` and records attribution, not an authenticated identity. An agent records the user's answer faithfully and writes its own concise resolution separately.
+
+A nonempty group is resolved iff all questions are resolved. Project question status, current resolution pointers and group status into YAML (`kind: shortbow-questions`, schema version, group, optional title, status and question map). Stale derived metadata does not invalidate a valid body. An unsealed resolved group still accepts new questions or reopening; reopen a resolved question before recording another reply. A published seal blocks all discussion changes, even if the seal is malformed or its source no longer matches. There is no unseal; task reopening preserves seals. Discuss changes to sealed decisions in a new group.
+
+### Obsidian replies
+
+With every ask the CLI supplies an inert fenced, prefilled template for that question. The user copies the three lines (not the enclosing fence) to the end of the unsealed note while the question is open:
+
+```markdown
+<!-- shortbow:reply question=q1 -->
+Answer:
+<!-- /shortbow:reply -->
+```
+
+Keep the markers on their own lines and fill in only the answer, inline after `Answer:` or beneath it, inside the markers. Marker-like lines inside backtick or tilde fenced code are literal; the reserved closing marker outside fences is structural. Fenced templates and empty answers are not recorded replies. Append a fresh copy for further answers; do not edit earlier entries. The block implies user attribution and needs no YAML edits, ID, timestamp, or mobile CLI.
+
+During ordinary reads, derive `m-<SHA256>-<occurrence>` IDs. Hash the UTF-8 encoding of the question ID, a NUL separator, and the recorded answer text; count occurrences of that hash in body order, starting at 1 within each group. Repeated identical replies have distinct IDs; repeated reads, later appends, and moves preserve existing IDs. Authored time is unknown; never substitute template, filesystem, or sync time. Preserve chronological body order. `question show` and `nock` discover valid synced replies without import, expose their IDs and the updated whole-file hash, and `question resolve --from` accepts those IDs. The agent re-reads after sync and uses the existing reply rather than recording a duplicate. Diagnose malformed or duplicate-ID records without discarding user text.
+
+### Command syntax
+
+```text
+hone <task> [--group <nnn>] [--title <text>]
+     [--reconsiders <decision-ref>]...
+     [--if-match <hash>] [--speaker <speaker>]
+     (<text> | --stdin | --file <path>)
+
+hone <task> [--group <nnn>] [--title <text>]
+     [--if-match <hash>] [--speaker <speaker>]
+     --batch (--stdin | --file <path>)
+
+question list <task>
+question show <task> <group> [<question>]
+
+question reply <task> <group> <question>
+         --if-match <hash> [--speaker <speaker>]
+         (<text> | --stdin | --file <path>)
+
+question resolve <task> <group> <question>
+         --if-match <hash> [--from <entry-id>]...
+         [--supersedes <decision-ref>]... [--speaker <speaker>]
+         (<text> | --stdin | --file <path>)
+
+question reopen <task> <group> <question>
+         --if-match <hash> [--speaker <speaker>]
+         (<text> | --stdin | --file <path>)
+
+decision seal <task> <group>
+         (--stdin | --file <path>) --source-hash <hash>
+
+decision correct <task> <group>
+         (--stdin | --file <path>) --source-hash <hash> --if-match <hash>
+
+decision sources <task>
+
+decision digest <task>
+         (--stdin | --file <path>) --sources-file <path> [--if-match <hash>]
+
+decision show <task> [<group>]
+```
+
+Require exactly one nonempty content source where applicable. Multiline content is data. Options precede positional text; everything after the first text argument is content. `hone` creates one group unless `--group` selects an existing unsealed group, which requires its current whole-file hash. `--title` applies only to creation. Plain-text input always creates one question, regardless of formatting. In batch mode `--stdin` or `--file` carries a JSON object such as:
+
+```json
+{"questions":[{"text":"Which formats should we support?"},{"text":"Should invalid rows stop the import?","reconsiders":["001/q2/e006"]}]}
+```
+
+Require a nonempty `questions` array, each with nonempty Markdown `text` and optional `reconsiders` decision-reference array. Reject unknown fields, caller-supplied IDs/statuses, malformed items, invalid references, positional text and command-level `--reconsiders`. `--json` affects output, not the input mode. Apply `--speaker` to all items. Validate all items and the group snapshot as one transaction, assign question and entry IDs in input order and publish exactly one file update. Any failure leaves no partial group or additions.
+
+`question list` reports groups, counts, resolution status and sealing state. `question show` returns recorded exchanges and IDs and the entire group file’s hash even when showing one question. Mutations return group ID/status, question ID/status, appended entry ID, saved path and new whole-file hash. Batch returns the common group/path/hash and an ordered `questions` array with each `question_id`, `entry_id` and status, even for one item; human output lists all assigned questions.
+
+### Guarded publications and references
+
+A hash always covers exact full-file SHA-256 bytes. New groups and seals are exclusive creates. Existing-group mutations check `--if-match` against `questions-nnn.md`; there is no danger-mode bypass. A supplied target hash never authorizes creation when the target is absent. After a conflict, re-read and reconcile; never attach fresh hashes to prose prepared from older inputs.
+
+- `decision seal`: check `--source-hash` against the question file the agent actually read, validate the record and require a nonempty fully resolved group with no existing seal. Publish the summary atomically and leave the source question file byte-for-byte unchanged. The CLI owns frontmatter: group, relative source filename and exact hash, UTC sealing time and final resolution references with supersessions generated from the source history. The agent summarizes every accepted answer with relevant constraints, exceptions, rationale and stable citations; tentative replies are not decisions.
+- `decision correct`: require the unchanged original question source hash and `--if-match` for the current seal. Replace only the derived summary; preserve group/source identity, original sealing time and resolution references. A correction timestamp may change. The changed seal hash stales the digest. For changes to an accepted answer or corrections to the discussion itself, use a new question group instead.
+- References such as `001/q1/e004` identify the final accepted resolution of a valid already-sealed group within the same task, not a transient resolution reopened before sealing. `--reconsiders` records a topic being revisited and does not change the prior decision. `--supersedes` explicitly replaces the referenced decision, not its whole group; omit it when retaining that answer. Do not infer precedence from dates, numbers or reconsideration. Review accepted but unsealed resolutions and pending supersessions before using an older digest. Report unresolved semantic conflicts and ask for clarification when needed rather than choosing the latest source. The CLI checks structure, references and provenance, not semantic accuracy.
+
+### Digest snapshots and reads
+
+`decision sources <task> --json` returns a consistent snapshot directly usable by `--sources-file`: `version`, `task`, `digest_hash` (null if absent), and a `sources` array with `group`, relative `file`, full-file `sha256` and exact full `content` (including frontmatter). The agent reads this snapshot and synthesizes all current sealed summaries, preserving still-applicable decisions and applying explicit supersessions. Consult the original discussions when uncertain. Do not merely concatenate summaries or append to the old digest.
+
+Under the task lock, `decision digest` validates snapshot schema and task, a nonempty exact set of unique current sealed groups and permitted filenames, snapshot contents against their stated hashes, current file hashes, and seal provenance against question sources. This catches changed summaries and newly published or removed seals. Initial publication requires no digest present; replacement requires `--if-match` for the current digest. Atomically publish the body with CLI-managed source group/filename/hash manifest and timestamp (not embedded source contents). Seal and digest publication are separate: a successful seal flags that the digest needs updating; a digest failure preserves all seals and the previous digest.
+
+`decision show <task>` reads the digest, or reads the named seal with a group argument. `nock`, `decision sources` and decision reads validate seal provenance against the question files before reporting current coverage. Compute coverage on demand against the complete valid source set, distinguishing missing, current, stale and invalid. Report missing/new/changed sources when stale. Current coverage is not proof of semantic accuracy or that all questions are settled.
+
+`nock` retains definition, project context, checkpoint and artifact behavior. Expose digest content or path/hash and coverage; group IDs, titles, paths, full hashes, question status, current resolution references and sealing state; latest replies for open questions (IDs and text); and accepted answers in resolved-but-unsealed discussion, including relevant reconsideration and supersession references. If omitting exchange or accepted text in a compact view, mark the record as required follow-up reading. Make full history and summaries discoverable without loading every conversation. Invalid records produce path-specific warnings and visible invalid state, not a blocking Q&A error for `nock` or a silently empty result.
+
+`done` blocks when a question is open or question state cannot be verified, including unreadable or inconsistent records that prevent verification. Tasks without Q&A, and tasks whose question state is verifiably resolved, need neither seals nor a current digest to complete. Digest freshness alone never gates completion. This check applies to CLI `done`; `archive` remains a move sweep for definitions already marked done. Reopen, routing, archive and support-folder repair preserve decision history, source bytes and relative references.
+
+### Managed writes, local consistency, and recovery
+
+Reserve `questions-nnn.md`, `sealed-nnn.md`, `decision-digest.md` and their managed document kinds against `fletch`, `artifact add/replace`, `adopt` and other generic writers. Artifact listing may expose them as managed. Preserve existing checkpoint and path-containment protections. Agents write only through CLI commands; the direct Obsidian reply block is a supported human exception, not a generic write interface. CLI restrictions cannot prevent unrelated processes from editing files.
+
+Use one app-wide advisory task lock at `<work_root>/.shortbow-task-lock`, not one lock per task. Hold it across local task writes and moves (including route, archive, reopen and support repair), and for reads requiring a consistent task snapshot. Keep hash checks, state and source-set checks, allocation and atomic publication inside the lock. Busy returns a conflict (exit 3); the lock is transient and normally released when the command exits. After a crash, stale-lock cleanup is manual only: verify that no Shortbow process is active before removing the leftover lock and retrying. Do not confuse the lock with move journals or remove journals to clear a lock.
+
+The lock coordinates local CLI processes, not external editors or iCloud. Keep one writer per task across devices, leave questions open while answers are expected, wait for sync, and re-read before resolving or sealing. If a delayed mobile edit lands in a sealed source, report the source-hash failure, preserve the text and block discussion writes. There is no direct automated recovery: inspect and preserve both the sealed history and late reply for manual reconciliation. Never silently merge, discard, unseal, or bless a mismatched hash. `healer` reports affected paths and recovery guidance without rewriting sealed questions or discarding seals. Use meaningful nonzero errors for missing inputs or records, invalid state, sealed writes, stale hashes or source sets, and integrity failures; failed publication preserves prior usable files.
 
 ## Recurring archive sweep and recovery
 
