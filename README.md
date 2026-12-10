@@ -405,3 +405,7 @@ Exit codes:
 | 3 | Stale content, collision, conflicting binding, or ambiguous identity |
 
 Failures normally emit no success JSON value on stdout. Healer is an exception: exit 1 can accompany its structured report of unresolved project issues. No real vault or configuration is touched by the test suite; tests use isolated temporary fixtures, including Git roots and linked worktrees.
+
+## License
+
+Shortbow is available under the [MIT License](LICENSE).
