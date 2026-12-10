@@ -1,7 +1,6 @@
-# Shortbow
+# Historical Shortbow starter
 
-Capture a thought where it belongs. Let Pi prepare and execute the work.
-Keep one current task record across code branches and agent sessions.
+These examples are for the original Pi and Obsidian workflow. They are not needed for the [current Shortbow CLI](../README.md), which uses a different task layout and configuration.
 
 This kit is designed for Pi and Obsidian on the same laptop, with the existing
 vault synchronized to mobile through iCloud. Updates are picked up when work

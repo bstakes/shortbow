@@ -2,11 +2,11 @@
 
 A standalone TypeScript/Bun CLI for local Markdown task records. Shortbow saves records; it does not execute tasks, run agents, commit code, or synchronize trackers.
 
-**This README documents the new CLI.** `shortbow-starter/` contains historical Pi templates with project-routing guidance kept current. Its lifecycle statuses, uppercase layout, templates, and Pi configuration are not requirements or configuration sources for this CLI. Nothing is migrated automatically.
+[`shortbow-starter/`](shortbow-starter/) contains older Pi and Obsidian templates. The CLI does not read the starter's Pi configuration or migrate its task files.
 
 ## Install
 
-From this checkout, with Bun installed:
+Shortbow is installed from source. Clone or download this repository, install [Bun](https://bun.sh/), then run these commands from the repository root:
 
 ```sh
 bun install
@@ -96,7 +96,7 @@ Runtime packages are pinned in `package.json`, including `yaml@2.9.1` for Markdo
 
 ## Agent skill
 
-[`skills/shortbow/SKILL.md`](skills/shortbow/SKILL.md) contains one portable skill for using the CLI. It requires an installed, configured `shortbow` executable. The skill is maintained here; Pi is an initial consumer, not a dependency. Trellis garden publishing is deferred.
+[`skills/shortbow/SKILL.md`](skills/shortbow/SKILL.md) requires an installed, configured `shortbow` executable. Pi can load the skill, but neither the skill nor the CLI depends on Pi.
 
 To use it from Pi, run this from the repository root:
 
@@ -118,11 +118,11 @@ The application config is `$XDG_CONFIG_HOME/shortbow/config.json`, or `~/.config
 From a local project root or any directory beneath it:
 
 ```sh
-bun run shortbow -- project link foobar --json
-bun run shortbow -- project link other --replace --json
+shortbow project link foobar --json
+shortbow project link other --replace --json
 ```
 
-A local root has a Git checkout marker `.git`, a `.jj` directory, or a `.shortbow.json` binding file. Discovery walks upward and stops at the nearest root, including Git linked worktrees. It never reads an enclosing root's binding across that boundary. An unbound root uses the configured default. Jujutsu-only and binding-only roots work without Git installed.
+A local root has a Git checkout marker `.git`, a `.jj` directory, or a `.shortbow.json` binding file. Discovery walks upward and stops at the nearest root, including Git linked worktrees. It never reads an enclosing root's binding across that boundary. An unbound root uses the configured default. Shortbow uses Git to validate Git checkout markers. Jujutsu-only and binding-only roots do not need Git.
 
 The selected project must already exist and have a prefix. Linking writes the nearest local root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several local roots may use the same project. Plain unmarked directories cannot be linked. For a project without version control, explicitly create its `.shortbow.json` with the binding above, then run commands from that directory or beneath it. No global repository registry, commit, or remote operation is involved.
 
@@ -139,6 +139,8 @@ shortbow quest "Project Name" --project custom-id --prefix PN --outcome "Ship th
 This creates `projects/shortbow/PROJECT.md`, sibling `tasks.base`, and empty `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. For a new brief, interactive terminals also prompt for Outcome and Current milestone. Pass `--outcome <text>` and `--milestone <text>` to supply them explicitly. Both accept nonempty, single-line text and trim surrounding spaces. JSON and noninteractive calls never prompt; omitted text retains the template guidance for compatibility. All answers are collected and validated before project or binding writes; cancellation saves nothing. The embedded brief also includes milestones, constraints, repository context, and completion criteria.
 
 Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the nearest local root, including from nested directories. For a newly created brief, `--link` also fills the `repositories` frontmatter list and Repositories and context section with the canonical absolute local root path, not the nested working directory or a remote URL. This works for Git, `.jj`, and binding-only roots; native roots need no Git executable. Without `--link`, quest leaves repository context and local bindings alone. Existing briefs are never backfilled or rewritten by these text options or linking. Conflicting bindings require `project link <id> --replace`; invalid markers and missing local roots fail before project creation.
+
+Before sharing generated project briefs, task notes, or local configuration, check them for private content and absolute paths.
 
 JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive_path`, `hash`, and `created`, plus `link_path` when linking. The hash belongs to `PROJECT.md`; `created` indicates whether that brief was newly created. Human output prints its path.
 

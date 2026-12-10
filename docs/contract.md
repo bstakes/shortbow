@@ -1,12 +1,12 @@
 # Shortbow v1 contract
 
-This is the approved implementation target. Current decisions here override the historical `shortbow-cli-handoff.md` and Pi starter. Shortbow uses TypeScript with Bun, flat task definitions, optional support folders, lowercase project paths, and application-owned configuration. Every project requires an explicit task-ID prefix. The base config selects an ordinary default project. Repo markers remain separate from machine configuration.
+This document defines the CLI and its storage format. Shortbow uses TypeScript with Bun, flat task definitions, optional support folders, lowercase project paths, and application-owned configuration. Every project requires an explicit task-ID prefix. The base config selects an ordinary default project. Repo markers remain separate from machine configuration.
 
 ## Ownership and scope
 
 Shortbow stores records. It does not reason about tasks, execute work, launch agents, commit code, watch folders, or synchronize trackers. Markdown is authoritative. No database or generated index is needed. The initial version assumes one writer per task. Hash checks reject edits based on a stale read; they do not promise distributed locking against iCloud or simultaneous external editors.
 
-The starter and original handoff are historical inputs; keep their routing guidance consistent with this contract. New top-level documentation is authoritative for the CLI. Do not install anything into a real vault, Pi directory, or repository other than this checkout. Tests use isolated temporary folders.
+The starter illustrates the workflow. If it disagrees with this contract, follow the contract. Test changes with temporary folders rather than a live vault or Pi installation.
 
 ## Storage and configuration
 
@@ -315,12 +315,6 @@ shortbow reopen T-SB00001
 
 The sweep is recurring, repeatable, and idempotent, not a one-time migration. It is not a watcher or sync service, and reads do not process completed notes automatically. Refuse destination overwrites and stale source content. Reuse move journals for identified multi-file archive/reopen moves. After interruption, retry the same command, retaining any supplied definition hash; verify completed moves and resume unfinished moves rather than overwriting or losing the only copy. An all-project sweep retries archive journals and does not repeat previously finished moves. Preserve journals on recovery failure rather than bypassing collision or stale checks.
 
-## Verification and delivery
+## Verification
 
-The parent owns `tests/acceptance.test.ts` and this contract. Implementation delegates cannot change these files or the original inputs. A writer may add unit tests beside the source files they support and integration, smoke, or end-to-end tests under `tests/`, and make source, package, README, and example changes in its declared scope.
-
-Run a focused failing capture acceptance check before source exists. Implement and verify in dependency order: configuration/routing/capture/discovery, then definition/completion/adoption, then supporting files and routing moves. Each increment must pass its focused tests before depending on it. Record failures and reruns.
-
-Final checks are `bun test`, `bun run typecheck`, a compiled CLI smoke test against an isolated work folder, direct inspection of generated Markdown/support bytes, and inspection of the actual diff with Jujutsu. Tests must cover repo roots and linked-worktree roots using isolated fixtures. Do not use mutating Git commands to prepare fixtures; build their metadata with filesystem APIs or use an approved Jujutsu operation. Never touch a real vault.
-
-Both required read-only QA roles receive the same immutable prompt and cannot edit code. Reconcile all findings before any QA repair. Any accepted repair packet requires content-bound human approval. Stop before merge or deployment. No commit or publication is needed to demonstrate the local utility.
+Run `bun test` and `bun run typecheck`. To verify the standalone build, run `bun run build` and try `dist/shortbow` against a temporary work folder. Use isolated fixtures to test checkout and linked-worktree discovery.
