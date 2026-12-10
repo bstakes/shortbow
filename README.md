@@ -124,6 +124,8 @@ A local root has a Git checkout marker `.git`, a `.jj` directory, or a `.shortbo
 
 The selected project must already exist and have a prefix. Linking writes the nearest local root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several local roots may use the same project. Plain unmarked directories cannot be linked. For a project without version control, explicitly create its `.shortbow.json` with the binding above, then run commands from that directory or beneath it. No global repository registry, commit, or remote operation is involved.
 
+This repository ignores `.shortbow.json` so each checkout can use its own binding. Without one, Shortbow uses your configured default project.
+
 Root markers must not be symlinks, including dangling links. `.jj` must be a directory; `.shortbow.json` must be a regular file with a valid binding. `.git` must be a valid checkout directory or linked-worktree file, verified with read-only Git discovery. Unsafe marker types, malformed Git metadata, and invalid or broken bindings fail at that boundary rather than searching farther up or using the default. Explicit project selectors bypass discovery. Jujutsu metadata contents are not inspected.
 
 ## Project bootstrap
