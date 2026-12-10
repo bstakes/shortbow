@@ -2,8 +2,6 @@
 
 A standalone TypeScript/Bun CLI for local Markdown task records. Shortbow saves records; it does not execute tasks, run agents, commit code, or synchronize trackers.
 
-[`shortbow-starter/`](shortbow-starter/) contains older Pi and Obsidian templates. The CLI does not read the starter's Pi configuration or migrate its task files.
-
 ## Install
 
 Shortbow is installed from source. Clone or download this repository, install [Bun](https://bun.sh/), then run these commands from the repository root:
@@ -146,7 +144,7 @@ JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive
 
 ### Obsidian task views
 
-Open `projects/<id>/tasks.base` in Obsidian with the Bases core plugin enabled. The embedded template adapts the starter's task tables to the current layout:
+Open `projects/<id>/tasks.base` in Obsidian with the Bases core plugin enabled. It contains three views:
 
 - Open shows incomplete definitions directly in `tasks/`, including mobile notes without completion metadata.
 - Done shows `done: true` definitions in `tasks/` or `archive/`.

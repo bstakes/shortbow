@@ -6,8 +6,6 @@ This document defines the CLI and its storage format. Shortbow uses TypeScript w
 
 Shortbow stores records. It does not reason about tasks, execute work, launch agents, commit code, watch folders, or synchronize trackers. Markdown is authoritative. No database or generated index is needed. The initial version assumes one writer per task. Hash checks reject edits based on a stale read; they do not promise distributed locking against iCloud or simultaneous external editors.
 
-The starter illustrates the workflow. If it disagrees with this contract, follow the contract. Test changes with temporary folders rather than a live vault or Pi installation.
-
 ## Storage and configuration
 
 Use `$XDG_CONFIG_HOME/shortbow/config.json`, defaulting to `~/.config/shortbow/config.json`. This is one configuration location selected by the environment, not a fallback chain. Its `work_root` must be absolute. `default_project`, when present, is a canonical project ID, not a prefix or path. `config set --work-root <absolute-path>` updates storage; `config set --default-project <id>` independently selects an existing prefix-bearing project. Both preserve unrelated config keys and honor the mutation snapshot. `config show --json` exposes its exact path, work root, and `default_project`, null when unset. Do not read old Pi configuration or migrate vault data automatically.
@@ -48,11 +46,11 @@ Return `name`, `project`, `prefix`, the brief `path`, `tasks_path`, `archive_pat
 
 ## Obsidian task views
 
-`tasks.base` embeds table views adapted from the historical starter. It resolves paths relative to its own folder and includes only immediate Markdown definitions in sibling `tasks/` and `archive/`, excluding nested support notes and explicit non-task kinds. Missing kind metadata is allowed for mobile captures. Completion must be absent or boolean; status metadata has no effect.
+`tasks.base` resolves paths relative to its own folder and includes only immediate Markdown definitions in sibling `tasks/` and `archive/`, excluding nested support notes and explicit non-task kinds. Missing kind metadata is allowed for mobile captures. Completion must be absent or boolean; status metadata has no effect.
 
 Open shows active-folder definitions with absent or false `done`. Done shows boolean `done: true` in either folder. All tasks shows both folders regardless of completion. Each table displays `file.name`, `note.id`, and `note.done`. Editing Done in Obsidian does not move files; the explicit archive sweep does. CLI done and reopen continue to move definitions and support folders normally.
 
-The CLI does not read this file for task operations or require Obsidian. Quest and healer publish only missing Bases, preserving every existing regular file byte-for-byte without parsing or upgrading it. The template ships inside the executable, with no runtime dependency on the starter. No plugin installation or configuration is performed.
+The CLI does not read this file for task operations or require Obsidian. Quest and healer publish only missing Bases, preserving every existing regular file byte-for-byte without parsing or upgrading it. The template ships inside the executable. No plugin installation or configuration is performed.
 
 ## Project healing
 

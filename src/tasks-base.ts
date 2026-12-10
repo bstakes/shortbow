@@ -1,4 +1,4 @@
-// Embedded so compiled installations do not need the starter or a checkout.
+// Embed the template so the compiled CLI does not need a source checkout.
 export const tasksBase = `filters:
   and:
     - 'file.ext == "md"'

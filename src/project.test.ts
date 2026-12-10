@@ -1,14 +1,13 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { identity, parseNote } from './notes.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix } from './project.ts';
 
-test('project brief fills the project template without changing its guidance', () => {
+test('project brief embeds the title and default planning guidance', () => {
   const name = 'Research: "CSV" imports', project = 'csv-imports';
-  const template = readFileSync(join(import.meta.dir, '../shortbow-starter/vault/Work/Templates/Project.md'), 'utf8');
   const brief = projectBrief(name, project, 'SB');
-  expect(brief).toBe(template.replace('project: ""', `project: ${JSON.stringify(project)}\nprefix: SB`).replace('# Project name', `# ${name}`));
+  expect(brief).toContain(`\n# ${name}\n`);
+  expect(brief).toContain('## Outcome\n\nWhat useful result this project should produce.');
+  expect(brief).toContain('## Current milestone\n\nThe current stage or next demonstrable result.');
   const note = parseNote(brief);
   expect(note.document?.toJSON()).toEqual({ kind: 'project', project, prefix: 'SB', status: 'active', repositories: [] });
   expect(identity(note, true)).toBeNull();
