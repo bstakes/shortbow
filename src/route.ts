@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { identity, parseNote } from './notes.ts';
 import { ensureSupportOwner, resolveSupport, supportDirectory } from './task-support.ts';
@@ -7,10 +7,11 @@ import { ensureSupportOwner, resolveSupport, supportDirectory } from './task-sup
 export type MoveOperation = 'route' | 'archive' | 'reopen';
 export interface Move { from: string; to: string; digest: string; directory: boolean }
 export interface Journal {
-  version: 1; id: string; project: string; moves: Move[];
+  version: 1 | 2; id: string; project: string; moves: Move[];
   operation?: 'archive' | 'reopen';
   completion?: { before: string; content: string };
 }
+type StoredJournal = Omit<Journal, 'moves'> & { moves: Move[] };
 export type RouteBoundary = 'journal-saved' | 'completion-saved' | 'support-moved' | 'definition-moved';
 // Test-only dependency injection at consequential filesystem boundaries; no CLI flags.
 export type RouteHook = (boundary: RouteBoundary) => void;
@@ -41,11 +42,34 @@ export function preflightSupport(root: string, id: string, from: string, to: str
     }
   }
 }
-export function journalPath(root: string, id: string) { return safePath(root, join(root, '.shortbow/routes', `${id}.json`)); }
-function validDefinition(root: string, path: string, id: string) {
+export function journalPath(root: string, id: string, _directProject?: string) { return safePath(root, join(root, '.shortbow/routes', `${id}.json`)); }
+function validDirectProject(project: string | undefined): project is string {
+  return typeof project === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(project);
+}
+function projectDirectory(root: string, project: string, directProject?: string) {
+  if (directProject !== undefined) {
+    if (!validDirectProject(directProject) || project !== directProject) fail('Invalid direct project');
+    return resolve(root);
+  }
+  return join(root, 'projects', project);
+}
+function portablePath(root: string, path: string): string {
   safePath(root, path);
-  const rel = path.slice(resolve(root).length + 1).replaceAll('\\', '/');
-  if (!/^projects\/[a-z0-9][a-z0-9_-]*\/(tasks|archive)\/[^/]+\.md$/.test(rel)) fail('Invalid route journal definition');
+  const rel = relative(resolve(root), resolve(path));
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`)) fail('Invalid portable route path');
+  return rel.split(sep).join('/');
+}
+function absolutePortablePath(root: string, path: string): string {
+  if (typeof path !== 'string' || !/^(tasks|archive)\/[^/\\]+$/.test(path)) fail('Invalid portable route path');
+  return safePath(root, join(resolve(root), ...path.split('/')));
+}
+function validDefinition(root: string, path: string, id: string, directProject?: string) {
+  safePath(root, path);
+  const rel = relative(resolve(root), resolve(path)).split(sep).join('/');
+  const pattern = directProject === undefined
+    ? /^projects\/[a-z0-9][a-z0-9_-]*\/(tasks|archive)\/[^/]+\.md$/
+    : /^(tasks|archive)\/[^/]+\.md$/;
+  if (!pattern.test(rel)) fail('Invalid route journal definition');
   if (['', '.', '..'].includes(basename(path, '.md'))) fail('Invalid route journal definition');
   if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid route identity');
 }
@@ -62,15 +86,20 @@ function ownedSupportMove(root: string, id: string, support: Move, definition: M
   try { return readOwned(root, marker).toString().trim() === id; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
-function validateJournal(root: string, id: string, j: Journal): Journal {
-  if (!j || j.version !== 1 || j.id !== id || !Array.isArray(j.moves) || j.moves.length < 1 || j.moves.length > 2) fail('Invalid route journal');
+function validateJournal(root: string, id: string, stored: StoredJournal, directProject?: string): Journal {
+  const expectedVersion = directProject === undefined ? 1 : 2;
+  if (!stored || stored.version !== expectedVersion || stored.id !== id || !Array.isArray(stored.moves) || stored.moves.length < 1 || stored.moves.length > 2) fail('Invalid route journal');
+  if (directProject !== undefined && !validDirectProject(directProject)) fail('Invalid direct project');
+  const j: Journal = stored.version === 2
+    ? { ...stored, moves: stored.moves.map(move => ({ ...move, from: absolutePortablePath(root, move.from), to: absolutePortablePath(root, move.to) })) }
+    : stored;
   const definition = j.moves[j.moves.length - 1]!;
   if (!definition || definition.directory !== false) fail('Invalid route journal');
   if (j.operation !== undefined && j.operation !== 'archive' && j.operation !== 'reopen') fail('Invalid route operation');
-  for (const p of [definition.from, definition.to]) { if (typeof p !== 'string' || p !== resolve(p)) fail('Invalid route path'); validDefinition(root, p, id); }
+  for (const p of [definition.from, definition.to]) { if (typeof p !== 'string' || p !== resolve(p)) fail('Invalid route path'); validDefinition(root, p, id, directProject); }
   if (definition.from === definition.to || basename(definition.from) !== basename(definition.to)) fail('Invalid route journal');
   if (typeof j.project !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(j.project)) fail('Invalid route project');
-  const destination = join(root, 'projects', j.project);
+  const destination = projectDirectory(root, j.project, directProject);
   if (!['tasks', 'archive'].some(area => dirname(definition.to) === join(destination, area))) fail('Route journal destination mismatch');
   if (j.operation !== undefined) {
     const fromArea = j.operation === 'archive' ? 'tasks' : 'archive';
@@ -95,20 +124,20 @@ function validateJournal(root: string, id: string, j: Journal): Journal {
   for (const m of j.moves) if (!m || typeof m.digest !== 'string' || !/^[a-f0-9]{64}$/.test(m.digest)) fail('Invalid route digest');
   return j;
 }
-export function pendingRoute(root: string, id: string): Journal | null {
+export function pendingRoute(root: string, id: string, directProject?: string): Journal | null {
   if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-  const path = journalPath(root, id);
+  const path = journalPath(root, id, directProject);
   if (!existsSync(path)) return null;
-  return validateJournal(root, id, JSON.parse(readOwned(root, path).toString()));
+  return validateJournal(root, id, JSON.parse(readOwned(root, path).toString()), directProject);
 }
 // A pending journal owns both endpoints until the original operation is retried.
-export function guardPendingRoute(root: string, id: string) {
+export function guardPendingRoute(root: string, id: string, directProject?: string) {
   if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
-  const j = pendingRoute(root, id);
+  const j = pendingRoute(root, id, directProject);
   if (!j) return;
   const def = j.moves[j.moves.length - 1]!;
   const operation = j.operation ?? 'route';
-  fail(`Pending ${operation} journal ${journalPath(root, id)}: ${def.from} -> ${def.to}; retry the original ${operation} before mutating this task`, 3);
+  fail(`Pending ${operation} journal ${journalPath(root, id, directProject)}: ${def.from} -> ${def.to}; retry the original ${operation} before mutating this task`, 3);
 }
 function supportPaths(definition: string, id: string): string[] {
   return [...new Set([supportDirectory(definition), join(dirname(definition), id)])];
@@ -133,10 +162,10 @@ function checkAbsentSupport(root: string, j: Journal) {
     }
   }
 }
-export function resumeRoute(root: string, id: string, project: string, expected: string | undefined, hook?: RouteHook, operation: MoveOperation = 'route'): string | null {
-  const j = pendingRoute(root, id); if (!j) return null;
+export function resumeRoute(root: string, id: string, project: string, expected: string | undefined, hook?: RouteHook, operation: MoveOperation = 'route', directProject?: string): string | null {
+  const j = pendingRoute(root, id, directProject); if (!j) return null;
   const def = j.moves[j.moves.length - 1]!;
-  const context = `pending journal ${journalPath(root, id)} (${def.from} -> ${def.to})`;
+  const context = `pending journal ${journalPath(root, id, directProject)} (${def.from} -> ${def.to})`;
   if (j.project !== project) fail(`An interrupted route must be retried to its original destination; ${context}`, 3);
   if ((j.operation ?? 'route') !== operation) fail(`An interrupted move must be retried with its original operation; ${context}`, 3);
   checkAbsentSupport(root, j);
@@ -172,7 +201,7 @@ export function resumeRoute(root: string, id: string, project: string, expected:
   rmSync(journalPath(root, id));
   return def.to;
 }
-export function startRoute(root: string, id: string, from: string, to: string, project: string, expected: string | undefined, hook?: RouteHook, transition?: { operation: 'archive' | 'reopen'; content: string }) {
+export function startRoute(root: string, id: string, from: string, to: string, project: string, expected: string | undefined, hook?: RouteHook, transition?: { operation: 'archive' | 'reopen'; content: string }, directProject?: string) {
   const original = readOwned(root, from);
   checkHash(original, expected, true);
   preflightSupport(root, id, from, to);
@@ -192,13 +221,16 @@ export function startRoute(root: string, id: string, from: string, to: string, p
     moves.push({ from: fromSupport, to: toSupport, digest: treeHash(root, fromSupport), directory: true });
   }
   moves.push({ from, to, digest: hash(transition ? transition.content : original), directory: false });
-  const j: Journal = { version: 1, id, project, moves };
+  const j: Journal = { version: directProject === undefined ? 1 : 2, id, project, moves };
   if (transition) {
     j.operation = transition.operation;
     j.completion = { before: hash(original), content: transition.content };
   }
-  validateJournal(root, id, j);
-  create(root, journalPath(root, id), JSON.stringify(j) + '\n');
+  const stored: StoredJournal = j.version === 2
+    ? { ...j, moves: j.moves.map(move => ({ ...move, from: portablePath(root, move.from), to: portablePath(root, move.to) })) }
+    : j;
+  validateJournal(root, id, stored, directProject);
+  create(root, journalPath(root, id, directProject), JSON.stringify(stored) + '\n');
   hook?.('journal-saved');
-  return resumeRoute(root, id, project, expected, hook, transition?.operation ?? 'route')!;
+  return resumeRoute(root, id, project, expected, hook, transition?.operation ?? 'route', directProject)!;
 }

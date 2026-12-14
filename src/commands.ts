@@ -1,10 +1,10 @@
 // Shared by executable argument validation and read-only completion context.
 export const commandGroups = ['config', 'project', 'artifact', 'quiver', 'question', 'decision'];
 export const aliases: Record<string, string> = { capture: 'quiver add', list: 'quiver list', show: 'nock', update: 'draw', 'artifact add': 'fletch' };
-export const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode', 'clear-priority', 'clear-due', 'overdue', 'batch']);
-export const valued = new Set(['project', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root', 'priority', 'sort', 'due', 'due-before', 'due-after', 'group', 'title', 'speaker', 'source-hash', 'sources-file']);
+export const flags = new Set(['json', 'help', 'stdin', 'replace', 'link', 'all-projects', 'all', 'danger-mode', 'clear-priority', 'clear-due', 'overdue', 'batch', 'enable', 'disable']);
+export const valued = new Set(['project', 'project-dir', 'prefix', 'outcome', 'milestone', 'default-project', 'file', 'filename', 'if-match', 'name', 'work-root', 'priority', 'sort', 'due', 'due-before', 'due-after', 'group', 'title', 'speaker', 'source-hash', 'sources-file']);
 export const repeatable = new Set(['reconsiders', 'from', 'supersedes']);
-const scoped = ['json', 'project'];
+const scoped = ['json', 'project', 'project-dir'];
 const discussionInput = ['stdin', 'file'];
 const questionWriteOptions = [...scoped, ...discussionInput, 'if-match', 'speaker'];
 const sealOptions = [...scoped, ...discussionInput, 'source-hash'];
@@ -24,17 +24,17 @@ export const discussions: Record<string, { operands: number; optionalOperand?: b
 export const allowed: Record<string, string[]> = {
   init: ['json', 'work-root'],
   'config show': ['json'], 'config set': ['json', 'work-root', 'default-project'],
-  'project link': ['json', 'replace'],
-  quest: ['json', 'project', 'prefix', 'link', 'outcome', 'milestone'],
-  'quiver add': ['json', 'project', 'stdin', 'file', 'filename', 'due'], 'quiver list': [...scoped, 'all-projects', 'all', 'sort', 'priority', 'overdue', 'due-before', 'due-after'], nock: scoped,
+  'project link': ['json', 'replace'], 'project register': ['json', 'replace'], 'project export': ['json'], 'project bases': [...scoped, 'enable', 'disable'],
+  quest: [...scoped, 'prefix', 'link', 'outcome', 'milestone'],
+  'quiver add': [...scoped, 'stdin', 'file', 'filename', 'due'], 'quiver list': [...scoped, 'all-projects', 'all', 'sort', 'priority', 'overdue', 'due-before', 'due-after'], nock: scoped,
   task: [...scoped, 'priority', 'clear-priority', 'due', 'clear-due', 'if-match'],
-  adopt: ['json', 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
+  adopt: [...scoped, 'if-match'], draw: [...scoped, 'file', 'if-match', 'danger-mode'],
   checkpoint: [...scoped, 'stdin', 'file', 'if-match'],
   fletch: [...scoped, 'stdin', 'file', 'name'], 'artifact list': scoped,
   'artifact replace': [...scoped, 'stdin', 'file', 'if-match'],
-  done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: ['json', 'project', 'if-match'],
-  archive: ['json', 'project', 'all-projects'],
-  healer: ['json', 'project', 'all-projects'],
+  done: [...scoped, 'if-match'], reopen: [...scoped, 'if-match'], route: [...scoped, 'if-match'],
+  archive: [...scoped, 'all-projects'],
+  healer: [...scoped, 'all-projects'],
 };
 
 export function commandKey(command: string, sub?: string): string {
@@ -54,5 +54,5 @@ export function takesTaskId(key: string): boolean {
 // Capture consumes free text instead of having a fixed arity.
 export function commandOperands(key: string): number | undefined {
   if (Object.hasOwn(discussions, key)) return discussions[key]!.operands;
-  return key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
+  return key === 'quiver add' ? undefined : key === 'init' || key === 'quiver list' || key === 'archive' || key === 'healer' || key === 'project bases' || key.startsWith('config ') ? 0 : key === 'artifact replace' ? 2 : 1;
 }

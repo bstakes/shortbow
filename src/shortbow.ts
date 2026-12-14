@@ -15,11 +15,11 @@ import { managedFilename, managedKinds } from './question-record.ts';
 import { withTaskLock } from './task-lock.ts';
 import { localToday, parseDueDate } from './due-date.ts';
 
-export interface Scope { project?: string }
+export interface Scope { project?: string; 'project-dir'?: string; discovered?: boolean }
 export interface Task { id: string | null; done: boolean; priority?: number; due?: string; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
 export const validProject = (p: string) => /^[a-z0-9][a-z0-9_-]*$/.test(p);
 export function configPath() { return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'shortbow/config.json'); }
-function loadConfig(bytes?: Buffer): Record<string, unknown> {
+export function loadConfig(bytes?: Buffer): Record<string, unknown> {
   if (bytes === undefined) {
     try { bytes = readFileSync(configPath()); }
     catch (error) {
@@ -33,9 +33,9 @@ function loadConfig(bytes?: Buffer): Record<string, unknown> {
 }
 export function configShow() {
   const config = loadConfig();
-  if (typeof config.work_root !== 'string' || !isAbsolute(config.work_root)) fail('Configuration requires absolute work_root');
+  if (config.work_root !== undefined && (typeof config.work_root !== 'string' || !isAbsolute(config.work_root))) fail('Configuration requires absolute work_root');
   if (config.default_project !== undefined && (typeof config.default_project !== 'string' || !validProject(config.default_project))) fail('Configuration requires a valid default_project');
-  return { path: configPath(), work_root: config.work_root, default_project: (config.default_project as string | undefined) ?? null };
+  return { path: configPath(), work_root: config.work_root ?? null, default_project: (config.default_project as string | undefined) ?? null, ...(config.projects === undefined ? {} : { projects: config.projects }) };
 }
 export function configInit(root = join(homedir(), 'shortbow')) {
   if (!isAbsolute(root)) fail('--work-root must be absolute', 2);
@@ -50,13 +50,26 @@ export function configSet(root?: string, hook?: SnapshotHook, defaultProject?: s
   if (root !== undefined && !isAbsolute(root)) fail('--work-root must be absolute', 2);
   if (root === undefined && defaultProject === undefined) fail('Supply --work-root or --default-project', 2);
   const path = configPath();
-  const snapshot = existsSync(path) ? readOwned(dirname(path), path) : null;
+  const snapshot = entryExists(path) ? readOwned(dirname(path), path) : null;
   const config = snapshot === null ? {} : loadConfig(snapshot);
   const workRoot = root ?? config.work_root;
-  if (typeof workRoot !== 'string' || !isAbsolute(workRoot)) fail('Configuration requires absolute work_root; run shortbow init');
+  if (workRoot !== undefined && (typeof workRoot !== 'string' || !isAbsolute(workRoot))) fail('Configuration requires absolute work_root; run shortbow init');
   const selectedDefault = defaultProject ?? config.default_project;
   if (selectedDefault !== undefined && (typeof selectedDefault !== 'string' || !validProject(selectedDefault))) fail('Configuration requires a valid default_project');
-  if (defaultProject !== undefined) new Shortbow(workRoot).projectPrefix(defaultProject);
+  if (defaultProject !== undefined) {
+    const entries = config.projects as Record<string, { path?: unknown }> | undefined;
+    const registered = entries && Object.hasOwn(entries, defaultProject) ? entries[defaultProject]?.path : undefined;
+    if (registered !== undefined) {
+      if (typeof registered !== 'string' || !isAbsolute(registered)) fail(`Invalid projects.${defaultProject} configuration`);
+      const brief = readOwned(registered, join(registered, 'PROJECT.md'));
+      if (parseNote(decodeText(brief)).metadata.project !== defaultProject) fail(`Project identity mismatch: ${registered}`);
+      if (workRoot && entryExists(join(workRoot, 'projects', defaultProject)) && realpathSync(join(workRoot, 'projects', defaultProject)) !== realpathSync(registered)) fail(`Ambiguous project ${defaultProject}`, 3);
+      new Shortbow(registered, defaultProject, defaultProject).projectPrefix(defaultProject);
+    } else {
+      if (workRoot === undefined) fail(`Unknown project ${defaultProject}; register a project directory first`);
+      new Shortbow(workRoot).projectPrefix(defaultProject);
+    }
+  }
   hook?.();
   const bytes = JSON.stringify({ ...config, work_root: workRoot, ...(defaultProject === undefined ? {} : { default_project: defaultProject }) }, null, 2) + '\n';
   if (snapshot !== null) guardedReplace(dirname(path), path, bytes, hash(snapshot));
@@ -76,7 +89,7 @@ function gitRoot(cwd: string): string {
   if (realpathSync(root) !== cwd) fail(`Git root does not match local boundary: ${cwd}`);
   return root;
 }
-function localRoot(): string | null {
+export function localRoot(): string | null {
   let root = realpathSync(process.cwd());
   while (true) {
     let found = false;
@@ -96,16 +109,16 @@ function localRoot(): string | null {
   }
 }
 // Presence is about the directory entry, including links with missing targets.
-function entryExists(path: string) {
+export function entryExists(path: string) {
   try { lstatSync(path); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
-function markerSnapshot(root: string) {
+export function markerSnapshot(root: string) {
   const path = safePath(root, join(root, '.shortbow.json'));
   if (!entryExists(path)) return null;
   const bytes = readOwned(root, path);
   const value = JSON.parse(decodeText(bytes));
-  if (!value || value.version !== 1 || typeof value.project !== 'string' || !validProject(value.project)) fail('Invalid repository marker');
+  if (!value || (value.version !== 1 && value.version !== 2) || typeof value.project !== 'string' || !validProject(value.project) || (value.version === 1 && Object.hasOwn(value, 'path')) || (value.version === 2 && typeof value.path !== 'string')) fail('Invalid repository marker');
   return { value: value as Record<string, unknown>, hash: hash(bytes) };
 }
 function marker(root: string) { return markerSnapshot(root)?.value ?? null; }
@@ -117,12 +130,17 @@ function managedArtifact(bytes: Uint8Array) {
   catch { return false; }
 }
 export class Shortbow {
-  constructor(public root = configShow().work_root, private readonly defaultProject?: string) {}
+  constructor(public root = configShow().work_root ?? fail('No work folder configured'), private readonly defaultProject?: string, public readonly directProject?: string, private readonly manageBase = false) {}
+  projectDirectory(project: string) {
+    if (!validProject(project) || (this.directProject && this.directProject !== project)) fail(`Invalid project ID for storage: ${project}`, 2);
+    return this.directProject ? this.root : join(this.root, 'projects', project);
+  }
+  private lock<T>(run: () => T) { return withTaskLock(this.root, run, !!this.directProject); }
   private configuredDefault() {
     let project = this.defaultProject;
     if (project === undefined) {
       const config = configShow();
-      if (resolve(config.work_root) === resolve(this.root)) project = config.default_project ?? undefined;
+      if (config.work_root && resolve(config.work_root) === resolve(this.root)) project = config.default_project ?? undefined;
     }
     if (project === undefined) fail('No default project configured. Create a project with quest --prefix, then run shortbow config set --default-project <id>');
     return project;
@@ -143,7 +161,7 @@ export class Shortbow {
   private requireProject(project: string) {
     if (!validProject(project)) fail('Invalid project ID', 2);
     this.preflightBrief(project);
-    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    const path = join(this.projectDirectory(project), 'PROJECT.md');
     if (!entryExists(path)) fail(`Unknown project ${project}; create it with quest --prefix <PREFIX>`);
     readOwned(this.root, path);
     return project;
@@ -153,7 +171,7 @@ export class Shortbow {
   }
   private selectedProjects(scope: Scope, allProjects: boolean) {
     this.checkScope(scope, allProjects);
-    return allProjects ? this.projects().sort() : [this.destination(scope)];
+    return allProjects ? this.projects().sort() : [scope.discovered && scope.project !== undefined ? scope.project : this.destination(scope)];
   }
   // An existing physical alias is not the requested logical directory. Check
   // exact entries only when the requested path resolves, allowing distinct
@@ -171,24 +189,70 @@ export class Shortbow {
   }
   folder(project: string, archived = false) {
     if (typeof project !== 'string' || !validProject(project)) fail('Invalid project ID', 2);
-    return this.ownedDirectory(join(this.root, 'projects', project, archived ? 'archive' : 'tasks'));
+    return this.ownedDirectory(join(this.projectDirectory(project), archived ? 'archive' : 'tasks'));
   }
   private preflightBrief(project: string) {
     this.folder(project);
-    const path = safePath(this.root, join(this.root, 'projects', project, 'PROJECT.md'));
+    const path = safePath(this.root, join(this.projectDirectory(project), 'PROJECT.md'));
     try {
       if (!lstatSync(path).isFile()) fail(`Project brief collision: ${path}`, 3);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
   private preflightTasksBase(project: string) {
-    const path = this.ownedDirectory(join(this.root, 'projects', project, 'tasks.base'));
+    const path = this.ownedDirectory(join(this.projectDirectory(project), 'tasks.base'));
     if (entryExists(path) && !lstatSync(path).isFile()) fail(`Task Base collision: ${path}`, 3);
     return path;
+  }
+  private inVault(project: string) {
+    const path = resolve(this.projectDirectory(project));
+    let ancestor = dirname(path);
+    if (entryExists(join(path, '.obsidian'))) return false;
+    for (;;) {
+      const marker = join(ancestor, '.obsidian');
+      if (entryExists(marker)) return lstatSync(marker).isDirectory() && !relative(ancestor, path).split(sep).some(part => part.startsWith('.'));
+      const parent = dirname(ancestor);
+      if (parent === ancestor) return false;
+      ancestor = parent;
+    }
+  }
+  enableBase(project: string) {
+    return this.lock(() => {
+      this.requireProject(project);
+      if (!this.inVault(project)) fail('Project must be inside an Obsidian vault (below its root, without hidden directories)');
+      const path = this.preflightTasksBase(project);
+      if (!entryExists(path)) create(this.root, path, tasksBase);
+      return path;
+    });
+  }
+  exportProject(project: string) {
+    if (this.directProject) fail('This project already stores its reservations locally');
+    return this.lock(() => {
+      const prefix = this.projectPrefix(project), path = this.projectDirectory(project);
+      const journals = safePath(this.root, join(this.root, '.shortbow', 'routes'));
+      if (entryExists(journals) && readdirSync(journals).some(name => name.endsWith('.json'))) fail('Finish pending collection task moves before exporting a project', 3);
+      const claim = safePath(this.root, join(this.root, '.shortbow', 'prefixes', prefix));
+      if (entryExists(claim) && readOwned(this.root, claim).toString() !== project) fail(`Project prefix ${prefix} already belongs to another project`, 3);
+      const ledger = safePath(this.root, join(this.root, '.shortbow', 'task-ids'));
+      const ids = entryExists(ledger) ? readdirSync(ledger).filter(id => new RegExp(`^T-${prefix}[0-9]{5}$`).test(id)) : [];
+      const reservations = ids.map(id => {
+        const bytes = readOwned(this.root, join(ledger, id));
+        const target = safePath(path, join(path, '.shortbow', 'task-ids', id));
+        const present = entryExists(target);
+        if (present && !readOwned(path, target).equals(bytes)) fail(`Staged reservation differs: ${target}`, 3);
+        return { bytes, target, present };
+      });
+      const brief = join(path, 'PROJECT.md'), before = readOwned(path, brief);
+      const after = projectPrefixText(decodeText(before), project, prefix, true);
+      claimProjectPrefix(path, prefix, project);
+      for (const { bytes, target, present } of reservations) if (!present) create(path, target, bytes);
+      if (after !== decodeText(before)) guardedReplace(path, brief, after, hash(before));
+      return { project, path, reservations: ids.length };
+    });
   }
   projectPrefix(project: string): string {
     if (!validProject(project)) fail('Invalid project ID', 2);
     this.preflightBrief(project);
-    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    const path = join(this.projectDirectory(project), 'PROJECT.md');
     if (!entryExists(path)) fail(`Unknown project ${project}; create it with quest --prefix <PREFIX>`);
     const prefix = readProjectPrefix(decodeText(readOwned(this.root, path)), project);
     if (prefix === null) fail(`Project ${project} requires a prefix; run quest ${project} --project ${project} --prefix <PREFIX>`);
@@ -200,7 +264,7 @@ export class Shortbow {
     const folder = this.folder(project); ensure(this.root, folder);
     return folder;
   }
-  private questIdentity(name: string, requestedProject?: string) {
+  static questIdentity(name: string, requestedProject?: string) {
     const title = name.trim();
     if (!title || /[\x00-\x1f\x7f]/.test(name)) fail('Use a nonempty, single-line project name', 2);
     const slug = validProject(title) ? title : title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
@@ -209,24 +273,34 @@ export class Shortbow {
     return { title, project };
   }
   templateNeededForQuest(name: string, requestedProject?: string) {
-    const { project } = this.questIdentity(name, requestedProject);
+    const { project } = Shortbow.questIdentity(name, requestedProject);
     this.preflightBrief(project);
-    return !entryExists(join(this.root, 'projects', project, 'PROJECT.md'));
+    return !entryExists(join(this.projectDirectory(project), 'PROJECT.md'));
   }
   prefixForQuest(name: string, requestedProject?: string) {
-    const { project } = this.questIdentity(name, requestedProject);
+    const { project } = Shortbow.questIdentity(name, requestedProject);
     this.preflightBrief(project);
-    const path = join(this.root, 'projects', project, 'PROJECT.md');
+    const path = join(this.projectDirectory(project), 'PROJECT.md');
     return entryExists(path) ? readProjectPrefix(decodeText(readOwned(this.root, path)), project) : null;
   }
   quest(name: string, requestedProject?: string, link = false, requestedPrefix?: string, template: ProjectTemplate = {}) {
-    const { title, project } = this.questIdentity(name, requestedProject);
+    if (!this.directProject) return this.questLocked(name, requestedProject, link, requestedPrefix, template);
+    Shortbow.questIdentity(name, requestedProject);
+    validateProjectTemplate(template);
+    if (requestedPrefix !== undefined && !validPrefix(requestedPrefix)) fail('Project prefix must contain uppercase letters A-Z only', 2);
+    ensure(this.root, this.root);
+    return this.lock(() => this.questLocked(name, requestedProject, link, requestedPrefix, template));
+  }
+  private questLocked(name: string, requestedProject: string | undefined, link: boolean, requestedPrefix: string | undefined, template: ProjectTemplate) {
+    const { title, project } = Shortbow.questIdentity(name, requestedProject);
     const context = validateProjectTemplate(template);
     const publishLink = link ? this.planLink(project, false) : undefined;
     this.preflightBrief(project);
     const folder = this.folder(project), archive = this.folder(project, true), path = join(dirname(folder), 'PROJECT.md');
+    supportContainer(this.root, folder);
     supportContainer(this.root, archive);
-    const base = this.preflightTasksBase(project);
+    // Refuse unsafe existing view entries without generating a Base by default.
+    this.preflightTasksBase(project);
     const created = !entryExists(path);
     const snapshot = created ? null : readOwned(this.root, path);
     const storedPrefix = snapshot === null ? null : readProjectPrefix(decodeText(snapshot), project);
@@ -242,27 +316,26 @@ export class Shortbow {
     claimProjectPrefix(this.root, prefix, project);
     ensure(this.root, folder);
     ensure(this.root, archive);
-    if (!entryExists(base)) create(this.root, base, tasksBase);
     if (created) create(this.root, path, bytes);
     else if (!bytes.equals(snapshot!)) guardedReplace(this.root, path, bytes, hash(snapshot!));
     const binding = publishLink?.();
     return { name: title, project, prefix, path, tasks_path: folder, archive_path: archive, hash: hash(bytes), created, ...(binding ? { link_path: binding.path } : {}) };
   }
   healer(scope: Scope = {}, allProjects = false) {
-    return withTaskLock(this.root, () => this.healLocked(scope, allProjects));
+    return this.lock(() => this.healLocked(scope, allProjects));
   }
   private healLocked(scope: Scope, allProjects: boolean) {
     this.checkScope(scope, allProjects);
     // Resolve routing normally, but let the report diagnose missing/unsafe briefs.
     const selectedProject = allProjects ? undefined : this.resolveProject(scope);
-    const projectsPath = this.ownedDirectory(join(this.root, 'projects'));
-    if (selectedProject !== undefined && !entryExists(join(projectsPath, selectedProject))) {
+    const projectsPath = this.directProject ? dirname(this.root) : this.ownedDirectory(join(this.root, 'projects'));
+    if (selectedProject !== undefined && !entryExists(this.projectDirectory(selectedProject))) {
       fail(`Unknown project ${selectedProject}; create it with quest --prefix <PREFIX>`);
     }
-    const names = supportContainer(this.root, projectsPath) ? readdirSync(projectsPath).sort() : [];
+    const names = this.directProject ? [this.directProject] : supportContainer(this.root, projectsPath) ? readdirSync(projectsPath).sort() : [];
     // Inspect all briefs before repairs so duplicate prefixes cannot be hidden by scope.
     const reports = names.map(project => {
-      const report = { project, path: join(projectsPath, project), created: [] as string[], renamed: [] as { from: string; to: string }[], issues: [] as string[] };
+      const report = { project, path: this.directProject ? this.root : join(projectsPath, project), created: [] as string[], renamed: [] as { from: string; to: string }[], issues: [] as string[] };
       let prefix: string | undefined;
       try {
         if (!validProject(project)) fail('Noncanonical project ID; choose a lowercase ID manually');
@@ -291,14 +364,14 @@ export class Shortbow {
         // Preflight all destinations before creating anything. Never replace a collision.
         const missing = folders.filter(path => !supportContainer(this.root, path));
         const base = this.preflightTasksBase(report.project);
-        const missingBase = !entryExists(base);
+        const missingBase = this.manageBase && !entryExists(base) && this.inVault(report.project);
         for (const path of missing) { ensure(this.root, path); report.created.push(path); }
         if (missingBase) { create(this.root, base, tasksBase); report.created.push(base); }
-        healTaskFilenames(this.root, folders, report);
+        healTaskFilenames(this.root, folders, report, this.directProject);
         for (const task of this.identityTasks(report.project)) {
           if (task.id === null) continue;
           try {
-            guardPendingRoute(this.root, task.id);
+            guardPendingRoute(this.root, task.id, this.directProject);
             report.issues.push(...this.discussionFor(task).overview().warnings);
           } catch (error) { report.issues.push(`${task.path}: ${(error as Error).message}`); }
         }
@@ -307,6 +380,9 @@ export class Shortbow {
     return selected.map(({ report }) => report);
   }
   capture(text: string, scope: Scope & { filename?: string; due?: string }) {
+    return this.directProject ? this.lock(() => this.captureLocked(text, scope)) : this.captureLocked(text, scope);
+  }
+  private captureLocked(text: string, scope: Scope & { filename?: string; due?: string }) {
     if (!text.trim()) fail('Capture text is required', 2);
     const due = scope.due === undefined ? undefined : parseDueDate(scope.due, { setting: true });
     const filename = scope.filename === undefined ? undefined : taskFilename(scope.filename);
@@ -360,7 +436,7 @@ export class Shortbow {
         }
       } catch (error) { checkpoint_path = null; artifacts.length = 0; console.error(`${support}: Unavailable support: ${(error as Error).message}`); }
     }
-    return { ...info, ...(note.metadata.priority === undefined ? {} : { priority: note.metadata.priority as number }), ...(note.metadata.due === undefined ? {} : { due: note.metadata.due as string }), project, path, hash: hash(bytes), content, project_path: join(this.root, 'projects', project, 'PROJECT.md'), checkpoint_path, artifacts };
+    return { ...info, ...(note.metadata.priority === undefined ? {} : { priority: note.metadata.priority as number }), ...(note.metadata.due === undefined ? {} : { due: note.metadata.due as string }), project, path, hash: hash(bytes), content, project_path: join(this.projectDirectory(project), 'PROJECT.md'), checkpoint_path, artifacts };
   }
   listProject(project: string, excludedPath?: string, targetId?: string, archived = false) {
     const folder = this.folder(project, archived);
@@ -406,6 +482,7 @@ export class Shortbow {
     return tasks;
   }
   projects() {
+    if (this.directProject) return [this.directProject];
     const path = safePath(this.root, join(this.root, 'projects'));
     if (!existsSync(path)) return [];
     return readdirSync(path, { withFileTypes: true }).filter(entry => {
@@ -421,14 +498,14 @@ export class Shortbow {
   find(id: string, scope: Scope = {}): Task {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
     this.checkScope(scope);
-    const projects = scope.project !== undefined ? [this.destination(scope)] : this.projects();
+    const projects = scope.project !== undefined ? this.selectedProjects(scope, false) : this.projects();
     const tasks = projects.flatMap(project => this.identityTasks(project, undefined, id)).filter(task => task.id === id);
     if (tasks.length > 1) fail(`Duplicate task ID: ${tasks.map(t => t.path).join(', ')}`, 3);
     if (!tasks.length) fail('Task not found');
     return tasks[0]!;
   }
   load(id: string, scope: Scope = {}) {
-    return withTaskLock(this.root, () => this.loadLocked(id, scope));
+    return this.lock(() => this.loadLocked(id, scope));
   }
   private loadLocked(id: string, scope: Scope) {
     const task = this.find(id, scope);
@@ -445,7 +522,7 @@ export class Shortbow {
     };
     let discussion: ReturnType<Discussion['overview']>;
     try {
-      guardPendingRoute(this.root, id);
+      guardPendingRoute(this.root, id, this.directProject);
       discussion = this.discussionFor(task).overview();
     } catch (error) {
       discussion = { groups: [], digest: null, coverage: { status: 'invalid', missing: [], new: [], changed: [] },
@@ -460,15 +537,15 @@ export class Shortbow {
     return new Discussion(this.root, folder, task.id!, () => ensureSupportOwner(this.root, folder, task.id!), task.done);
   }
   discussion<T>(id: string, scope: Scope, operation: (store: Discussion) => T, options: { write: boolean }) {
-    return withTaskLock(this.root, () => {
+    return this.lock(() => {
       const task = this.find(id, scope);
-      guardPendingRoute(this.root, id);
+      guardPendingRoute(this.root, id, this.directProject);
       if (options.write) this.checkTaskName(task.path, task.project, id);
       return operation(this.discussionFor(task));
     });
   }
   adopt(path: string, expected: string | undefined) {
-    return withTaskLock(this.root, () => this.adoptLocked(path, expected));
+    return this.lock(() => this.adoptLocked(path, expected));
   }
   private adoptLocked(path: string, expected: string | undefined) {
     if (!expected) fail('--if-match is required', 2);
@@ -484,7 +561,7 @@ export class Shortbow {
     const storedId = note.metadata.id;
     if (storedId !== undefined) {
       if (typeof storedId !== 'string' || !/^T-[A-Za-z0-9_-]+$/.test(storedId)) fail('Invalid identity');
-      guardPendingRoute(this.root, storedId);
+      guardPendingRoute(this.root, storedId, this.directProject);
     }
     this.checkTaskName(path, project, storedId as string | undefined);
     const next = adoptText(note, () => this.allocateTaskId(project));
@@ -495,11 +572,11 @@ export class Shortbow {
     return this.readTask(path, project)!;
   }
   update(id: string, brief: string, expected: string | undefined, scope: Scope = {}, dangerMode = false) {
-    return withTaskLock(this.root, () => this.updateLocked(id, brief, expected, scope, dangerMode));
+    return this.lock(() => this.updateLocked(id, brief, expected, scope, dangerMode));
   }
   private updateLocked(id: string, brief: string, expected: string | undefined, scope: Scope, dangerMode: boolean) {
     if (!expected && (!dangerMode || expected !== undefined)) fail('--if-match is required', 2);
-    guardPendingRoute(this.root, id);
+    guardPendingRoute(this.root, id, this.directProject);
     const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
     checkHash(bytes, expected);
     const next = updateText(parseNote(decodeText(bytes)), brief);
@@ -507,11 +584,11 @@ export class Shortbow {
     return this.readTask(task.path, task.project)!;
   }
   setPriority(id: string, priority: number | null, expected: string | undefined, scope: Scope = {}) {
-    return withTaskLock(this.root, () => this.setPriorityLocked(id, priority, expected, scope));
+    return this.lock(() => this.setPriorityLocked(id, priority, expected, scope));
   }
   private setPriorityLocked(id: string, priority: number | null, expected: string | undefined, scope: Scope) {
     if (priority !== null) validatePriority(priority);
-    guardPendingRoute(this.root, id);
+    guardPendingRoute(this.root, id, this.directProject);
     const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
     checkHash(bytes, expected);
     const next = priorityText(parseNote(decodeText(bytes)), priority);
@@ -519,9 +596,9 @@ export class Shortbow {
     return this.readTask(task.path, task.project)!;
   }
   setDue(id: string, value: string | null, expected: string | undefined, scope: Scope = {}) {
-    return withTaskLock(this.root, () => {
+    return this.lock(() => {
       const due = value === null ? null : parseDueDate(value, { setting: true });
-      guardPendingRoute(this.root, id);
+      guardPendingRoute(this.root, id, this.directProject);
       const task = this.find(id, scope), bytes = readOwned(this.root, task.path);
       checkHash(bytes, expected);
       const next = dueText(parseNote(decodeText(bytes)), due);
@@ -530,7 +607,7 @@ export class Shortbow {
     });
   }
   private pendingMove(id: string) {
-    const journal = pendingRoute(this.root, id);
+    const journal = pendingRoute(this.root, id, this.directProject);
     if (journal) for (const move of journal.moves) for (const endpoint of [move.from, move.to]) {
       this.ownedDirectory(dirname(endpoint));
       if (move.directory) this.ownedDirectory(endpoint);
@@ -560,18 +637,18 @@ export class Shortbow {
       return this.readTask(task.path, task.project)!;
     }
     this.preflightMove(task, to);
-    const path = startRoute(this.root, task.id!, task.path, to, task.project, task.hash, hook, { operation: done ? 'archive' : 'reopen', content: next });
+    const path = startRoute(this.root, task.id!, task.path, to, task.project, task.hash, hook, { operation: done ? 'archive' : 'reopen', content: next }, this.directProject);
     return this.readTask(path, task.project)!;
   }
   complete(id: string, done: boolean, expected: string | undefined, scope: Scope = {}, hook?: RouteHook) {
-    return withTaskLock(this.root, () => this.completeLocked(id, done, expected, scope, hook));
+    return this.lock(() => this.completeLocked(id, done, expected, scope, hook));
   }
   private completeLocked(id: string, done: boolean, expected: string | undefined, scope: Scope, hook?: RouteHook) {
     const operation = done ? 'archive' : 'reopen';
     const pending = this.pendingMove(id);
-    if (pending && pending.operation !== operation) guardPendingRoute(this.root, id);
+    if (pending && pending.operation !== operation) guardPendingRoute(this.root, id, this.directProject);
     const task = this.find(id, scope);
-    const resumed = resumeRoute(this.root, id, task.project, expected, hook, operation);
+    const resumed = resumeRoute(this.root, id, task.project, expected, hook, operation, this.directProject);
     if (resumed) return this.readTask(resumed, task.project)!;
     const bytes = readOwned(this.root, task.path);
     checkHash(bytes, expected);
@@ -580,7 +657,7 @@ export class Shortbow {
     return this.relocateCompletion({ ...task, hash: hash(bytes) }, done, next, hook);
   }
   archive(scope: Scope = {}, allProjects = false, hook?: RouteHook) {
-    return withTaskLock(this.root, () => this.archiveLocked(scope, allProjects, hook));
+    return this.lock(() => this.archiveLocked(scope, allProjects, hook));
   }
   private archiveLocked(scope: Scope, allProjects: boolean, hook?: RouteHook) {
     const projects = this.selectedProjects(scope, allProjects);
@@ -589,17 +666,17 @@ export class Shortbow {
     const journals = safePath(this.root, join(this.root, '.shortbow/routes'));
     if (existsSync(journals)) for (const name of readdirSync(journals).sort()) {
       if (!/^T-[A-Za-z0-9_-]+\.json$/.test(name)) continue;
-      const id = name.slice(0, -5), journal = pendingRoute(this.root, id);
+      const id = name.slice(0, -5), journal = pendingRoute(this.root, id, this.directProject);
       if (journal?.operation !== 'archive' || !projects.includes(journal.project)) continue;
       this.pendingMove(id);
       const task = this.find(id);
-      const path = resumeRoute(this.root, id, task.project, undefined, hook, 'archive')!;
+      const path = resumeRoute(this.root, id, task.project, undefined, hook, 'archive', this.directProject)!;
       results.push(this.readTask(path, task.project)!);
     }
     for (const project of projects) for (const task of this.listProject(project)) {
       if (!task.done) continue;
       if (task.id !== null) {
-        guardPendingRoute(this.root, task.id);
+        guardPendingRoute(this.root, task.id, this.directProject);
         const found = this.find(task.id);
         if (found.path !== task.path) fail(`Ambiguous archive identity: ${task.path}`, 3);
         results.push(this.relocateCompletion(task, true, task.content, hook));
@@ -631,10 +708,10 @@ export class Shortbow {
     return safePath(this.root, join(support, name));
   }
   checkpoint(id: string, bytes: Uint8Array, expected: string | undefined, scope: Scope = {}) {
-    return withTaskLock(this.root, () => this.checkpointLocked(id, bytes, expected, scope));
+    return this.lock(() => this.checkpointLocked(id, bytes, expected, scope));
   }
   private checkpointLocked(id: string, bytes: Uint8Array, expected: string | undefined, scope: Scope) {
-    guardPendingRoute(this.root, id);
+    guardPendingRoute(this.root, id, this.directProject);
     const task = this.find(id, scope), path = this.supportPath(task, 'resume.md');
     if (existsSync(path)) {
       const old = readOwned(this.root, path); checkHash(old, expected, true);
@@ -652,12 +729,12 @@ export class Shortbow {
     return task.artifacts.map(path => ({ name: basename(path), path, hash: hash(readOwned(this.root, path)) }));
   }
   artifactWrite(id: string, name: string, bytes: Uint8Array, replace: boolean, expected: string | undefined, scope: Scope = {}) {
-    return withTaskLock(this.root, () => this.artifactWriteLocked(id, name, bytes, replace, expected, scope));
+    return this.lock(() => this.artifactWriteLocked(id, name, bytes, replace, expected, scope));
   }
   private artifactWriteLocked(id: string, name: string, bytes: Uint8Array, replace: boolean, expected: string | undefined, scope: Scope) {
     if (managedFilename.test(name) || managedArtifact(bytes)) fail('Reserved discussion or decision artifact', 2);
     if (name.toLowerCase() === 'resume.md') fail('resume.md is reserved for checkpoint commands', 2);
-    guardPendingRoute(this.root, id);
+    guardPendingRoute(this.root, id, this.directProject);
     const task = this.find(id, scope), path = this.supportPath(task, name);
     if (replace) {
       if (!expected) fail('--if-match is required', 2);
@@ -674,7 +751,7 @@ export class Shortbow {
     return { path, hash: hash(bytes) };
   }
   route(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
-    return withTaskLock(this.root, () => this.routeLocked(id, scope, expected, hook));
+    return this.lock(() => this.routeLocked(id, scope, expected, hook));
   }
   private routeLocked(id: string, scope: Scope, expected: string | undefined, hook?: RouteHook) {
     if (!/^T-[A-Za-z0-9_-]+$/.test(id)) fail('Invalid task ID', 2);
@@ -688,7 +765,7 @@ export class Shortbow {
     // resumeRoute still performs its full journal, digest and stale checks.
     this.pendingMove(id);
     const task = this.find(id);
-    const resumed = resumeRoute(this.root, id, project, expected, hook);
+    const resumed = resumeRoute(this.root, id, project, expected, hook, 'route', this.directProject);
     if (resumed) return this.readTask(resumed, project)!;
     const archived = dirname(task.path) === this.folder(task.project, true);
     const to = join(this.folder(project, archived), basename(task.path));
@@ -699,7 +776,7 @@ export class Shortbow {
     checkHash(readOwned(this.root, task.path), expected, true);
     preflightSupport(this.root, id, task.path, to);
     this.prepare(project);
-    const path = startRoute(this.root, id, task.path, to, project, expected, hook);
+    const path = startRoute(this.root, id, task.path, to, project, expected, hook, undefined, this.directProject);
     return this.readTask(path, project)!;
   }
   private planLink(project: string, replace: boolean) {
@@ -709,7 +786,9 @@ export class Shortbow {
     if (old && old.project !== project && !replace) fail('Conflicting project binding; use project link <project> --replace', 3);
     return Object.assign(() => {
       this.prepare(project);
-      const bytes = JSON.stringify({ ...old, version: 1, project }, null, 2) + '\n';
+      const attributes = { ...old };
+      delete attributes.path;
+      const bytes = JSON.stringify({ ...attributes, version: 1, project }, null, 2) + '\n';
       if (snapshot) guardedReplace(root, path, bytes, snapshot.hash);
       else create(root, path, bytes);
       return { project, path, hash: hash(bytes) };

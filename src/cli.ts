@@ -2,11 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { configInit, configSet, configShow, Shortbow, type Scope } from './shortbow.ts';
+import { Workspace } from './workspace.ts';
 import { Failure } from './storage.ts';
 import { decodeText } from './notes.ts';
 import type { Discussion } from './discussion.ts';
 import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
-import { commandGroups, commandKey, commandOperands, discussions, flags, valued, repeatable as repeatableOptions, optionsFor } from './commands.ts';
+import { commandGroups, commandKey, commandOperands, discussions, flags, valued, repeatable as repeatableOptions, optionsFor, takesTaskId } from './commands.ts';
 import { runCompletion } from './completion.ts';
 
 const usage = `Usage: shortbow <command> [options]
@@ -17,7 +18,10 @@ Commands:
   config set [--work-root <path>] [--default-project <id>]
                                         Set storage or default project
   project link <project> [--replace]     Link the nearest local project root
-  quest <name> [--prefix <PREFIX>] [--project <id>] [--link]
+  project register <path> [--replace]   Register an existing project directory
+  project export <project>              Copy collection reservations into a project before moving it
+  project bases --enable|--disable      Manage Obsidian Bases for a project
+  quest <name> [--prefix <PREFIX>] [--project <id>] [--project-dir <path>] [--link]
         [--outcome <text>] [--milestone <text>]
                                         Create a project; prompt for prefix, outcome and milestone
   healer [--project <id> | --all-projects]
@@ -79,6 +83,9 @@ Options:
   --help                  Show this usage information
   --json                  Print results as JSON
   --project <id>          Select a project
+  --project-dir <path>    Select an exact project directory
+  --enable                Create and manage an Obsidian Base
+  --disable               Stop managing the Base without deleting it
   --prefix <PREFIX>       Required project ID prefix, uppercase letters only
   --outcome <text>        Set a new project outcome, single-line text
   --milestone <text>      Set its current milestone, single-line text
@@ -120,7 +127,7 @@ writes, positional text follows the required operands. With --batch, supply
 --speaker is user, agent, or unknown (default). --from cites evidence in the same
 question; --reconsiders and --supersedes use refs like 001/q1/e004. To replace a
 digest, pass its current hash as --if-match. --source-hash is the full group hash.
-Project scope uses --project or --all-projects, then a local binding, then the
+Project scope uses --project, --project-dir or --all-projects, then a local binding, then the
 configured default. The nearest .git checkout, .jj directory, or .shortbow.json
 file is the local root. Never inherit bindings across nearer roots. Unbound roots
 use the default; unsafe markers and broken bindings fail. Explicit selectors bypass
@@ -171,6 +178,7 @@ export interface Options extends Scope {
   json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean; priority?: string; 'clear-priority'?: boolean; sort?: string;
   group?: string; title?: string; speaker?: string; batch?: boolean; reconsiders?: string[]; from?: string[]; supersedes?: string[]; 'source-hash'?: string; 'sources-file'?: string;
   due?: string; 'clear-due'?: boolean; overdue?: boolean; 'due-before'?: string; 'due-after'?: string;
+  enable?: boolean; disable?: boolean;
 }
 function parse(args: string[], textAfter?: number) {
   const options: Options = {}, positional: string[] = [];
@@ -400,36 +408,46 @@ async function main() {
       if (!text.trim()) fail('Text input must not be empty', 2);
       if (o['sources-file'] !== undefined) snapshot = decodeText(readFileSync(o['sources-file']));
     }
-    const app = new Shortbow();
-    if (discussion) result = discussionCommand(app, key, p, o, text ?? '', snapshot);
-    else if (key === 'quiver add') result = app.capture(text!, o);
-    else if (key === 'quiver list') result = app.list(o, !!o['all-projects'], !!o.all, { priority, sort: o.sort as 'priority' | 'due' | undefined, overdue: o.overdue, dueBefore: o['due-before'], dueAfter: o['due-after'] });
-    else if (key === 'task') result = o.due !== undefined || o['clear-due'] ? app.setDue(p[0]!, o.due ?? null, o['if-match'], o) : app.setPriority(p[0]!, priority ?? null, o['if-match'], o);
-    else if (key === 'archive') result = app.archive(o, !!o['all-projects']);
+    const workspace = new Workspace();
+    if (takesTaskId(key) && key !== 'route') {
+      const { app, project, discovered } = workspace.forTask(p[0]!, o);
+      const scope = { ...o, project, discovered, 'project-dir': undefined };
+      if (discussion) result = discussionCommand(app, key, p, scope, text ?? '', snapshot);
+      else if (key === 'task') result = o.due !== undefined || o['clear-due'] ? app.setDue(p[0]!, o.due ?? null, o['if-match'], scope) : app.setPriority(p[0]!, priority ?? null, o['if-match'], scope);
+      else if (key === 'nock') result = app.load(p[0]!, scope);
+      else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], scope, !!o['danger-mode']);
+      else if (key === 'done' || key === 'reopen') result = app.complete(p[0]!, key === 'done', o['if-match'], scope);
+      else if (key === 'checkpoint') result = app.checkpoint(p[0]!, input(o, [], true) as Buffer, o['if-match'], scope);
+      else if (key === 'artifact list') result = app.artifactList(p[0]!, scope);
+      else if (key === 'fletch' || key === 'artifact replace') {
+        const name = key === 'artifact replace' ? p[1]! : o.name ?? (o.file ? basename(o.file) : undefined);
+        if (!name) fail('Fletch stdin requires --name', 2);
+        result = app.artifactWrite(p[0]!, name, input(o, [], true) as Buffer, key === 'artifact replace', o['if-match'], scope);
+      }
+    } else if (key === 'quiver add') result = workspace.capture(text!, o);
+    else if (key === 'quiver list') result = workspace.list(o, !!o['all-projects'], !!o.all, { priority, sort: o.sort as 'priority' | 'due' | undefined, overdue: o.overdue, dueBefore: o['due-before'], dueAfter: o['due-after'] });
+    else if (key === 'archive') result = workspace.archive(o, !!o['all-projects']);
     else if (key === 'healer') {
-      const reports = app.healer(o, !!o['all-projects']);
+      const reports = workspace.healer(o, !!o['all-projects']);
       if (reports.some(report => report.issues.length)) process.exitCode = 1;
       result = reports;
     }
-    else if (key === 'nock') result = app.load(p[0]!, o);
-    else if (key === 'project link') result = app.link(p[0]!, !!o.replace);
+    else if (key === 'project link') result = workspace.link(p[0]!, !!o.replace);
+    else if (key === 'project register') result = workspace.register(p[0]!, !!o.replace);
+    else if (key === 'project export') result = workspace.legacyQuest().exportProject(p[0]!);
+    else if (key === 'project bases') {
+      if (Number(!!o.enable) + Number(!!o.disable) !== 1) fail('Supply exactly one of --enable or --disable', 2);
+      result = workspace.bases(o, !!o.enable);
+    }
     else if (key === 'quest') {
+      const app = workspace.questTarget(p[0]!, o.project, o['project-dir']);
       const interactive = !!process.stdin.isTTY && !!process.stderr.isTTY && !o.json;
       const prefix = await resolveProjectPrefix(o.prefix, app.prefixForQuest(p[0]!, o.project), interactive);
       const template = await resolveProjectTemplate({ outcome: o.outcome, milestone: o.milestone }, app.templateNeededForQuest(p[0]!, o.project), interactive);
-      result = app.quest(p[0]!, o.project, !!o.link, prefix, template);
+      result = workspace.quest(app, p[0]!, o.project, !!o.link, prefix, template);
     }
-    else if (key === 'adopt') result = app.adopt(p[0]!, o['if-match']);
-    else if (key === 'draw') result = app.update(p[0]!, input(o) as string, o['if-match'], o, !!o['danger-mode']);
-    else if (key === 'done' || key === 'reopen') result = app.complete(p[0]!, key === 'done', o['if-match'], o);
-    else if (key === 'checkpoint') result = app.checkpoint(p[0]!, input(o, [], true) as Buffer, o['if-match'], o);
-    else if (key === 'artifact list') result = app.artifactList(p[0]!, o);
-    else if (key === 'fletch' || key === 'artifact replace') {
-      const name = key === 'artifact replace' ? p[1]! : o.name ?? (o.file ? basename(o.file) : undefined);
-      if (!name) fail('Fletch stdin requires --name', 2);
-      result = app.artifactWrite(p[0]!, name, input(o, [], true) as Buffer, key === 'artifact replace', o['if-match'], o);
-    }
-    else if (key === 'route') result = app.route(p[0]!, o, o['if-match']);
+    else if (key === 'adopt') result = workspace.adopt(p[0]!, o['if-match'], o);
+    else if (key === 'route') result = workspace.route(p[0]!, o, o['if-match']);
     else fail('Invalid command or arguments', 2);
   }
   if (key === 'nock' || (discussion && (o.json || (key !== 'decision seal' && key !== 'decision correct')))) printWarnings(result);
