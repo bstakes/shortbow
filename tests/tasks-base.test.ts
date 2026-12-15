@@ -10,13 +10,16 @@ let root: string, app: Shortbow, project: string, base: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'shortbow-base-'));
   app = new Shortbow(root);
+  mkdirSync(join(root, '.obsidian'));
   project = join(root, 'projects/demo');
   base = join(project, 'tasks.base');
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-test('quest embeds the Base, preserves custom bytes, and recreates only missing files', () => {
+test('Base is opt-in, preserves custom bytes, and recreates only missing files', () => {
   app.quest('Demo', undefined, false, 'DM');
+  expect(existsSync(base)).toBe(false);
+  expect(app.enableBase('demo')).toBe(base);
   expect(readFileSync(base, 'utf8')).toBe(tasksBase);
   const brief = readFileSync(join(project, 'PROJECT.md'));
   const task = app.capture('A thought', { project: 'demo' });
@@ -25,30 +28,29 @@ test('quest embeds the Base, preserves custom bytes, and recreates only missing 
   app.quest('Demo');
   expect(readFileSync(base)).toEqual(custom);
   expect(app.healer({ project: 'demo' })[0]).toMatchObject({ created: [], issues: [] });
+  expect(app.enableBase('demo')).toBe(base);
   expect(readFileSync(base)).toEqual(custom);
   rmSync(base);
-  expect(app.healer({ project: 'demo' })[0]).toMatchObject({ created: [base], issues: [] });
+  expect(app.healer({ project: 'demo' })[0]).toMatchObject({ created: [], issues: [] });
+  expect(existsSync(base)).toBe(false);
+  expect(app.enableBase('demo')).toBe(base);
   expect(readFileSync(base, 'utf8')).toBe(tasksBase);
   rmSync(base);
   app.quest('Demo');
-  expect(readFileSync(base, 'utf8')).toBe(tasksBase);
+  expect(existsSync(base)).toBe(false);
   expect(readFileSync(join(project, 'PROJECT.md'))).toEqual(brief);
   expect(readFileSync(task.path, 'utf8')).toBe(task.content);
 });
 
-test('quest and healer preflight Base collisions before creating storage', () => {
+test('Base opt-in rejects collisions without changing existing project storage', () => {
   for (const collision of ['directory', 'symlink', 'dangling']) {
     mkdirSync(project, { recursive: true });
     const outside = join(root, 'outside');
     writeFileSync(outside, 'private');
     if (collision === 'directory') mkdirSync(base);
     else symlinkSync(collision === 'symlink' ? outside : join(root, 'absent'), base);
-    expect(() => app.quest('Demo', undefined, false, 'DM')).toThrow();
-    expect(existsSync(join(project, 'tasks'))).toBe(false);
-    expect(existsSync(join(project, 'archive'))).toBe(false);
-    expect(existsSync(join(project, 'PROJECT.md'))).toBe(false);
-    expect(existsSync(join(root, '.shortbow'))).toBe(false);
     writeFileSync(join(project, 'PROJECT.md'), '---\nprefix: DM\n---\n# Keep me\n');
+    expect(() => app.enableBase('demo')).toThrow();
     const report = app.healer({ project: 'demo' })[0]!;
     expect(report.created).toEqual([]);
     expect(report.issues.length).toBeGreaterThan(0);
@@ -102,6 +104,7 @@ test('Base views select direct definitions, pending mobile notes and boolean com
 
 test('capturing, completing and reopening a task agrees with the Base layout', () => {
   app.quest('Demo', undefined, false, 'DM');
+  app.enableBase('demo');
   const task = app.capture('Finish it', { project: 'demo' });
   const done = app.complete(task.id!, true, task.hash);
   expect(done.path).toBe(join(project, 'archive', `${task.id!.toLowerCase()}.md`));

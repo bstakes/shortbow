@@ -31,7 +31,7 @@ test('healer repairs old project folders, preserves exact content, and is idempo
   const artifact = Buffer.from([0, 255, 128]);
   put(folder('old', 'tasks/T-OLD00001/evidence.bin'), artifact);
   const result = app.healer({ project: 'old' });
-  expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive'), folder('old', 'tasks.base')], renamed: [], issues: [] }]);
+  expect(result).toEqual([{ project: 'old', path: join(work, 'projects/old'), created: [folder('old', 'archive')], renamed: [], issues: [] }]);
   expect(readFileSync(brief('old'))).toEqual(content);
   expect(readFileSync(folder('old', 'tasks/mobile.md'))).toEqual(task);
   expect(readFileSync(folder('old', 'tasks/T-OLD00001/evidence.bin'))).toEqual(artifact);
@@ -43,7 +43,7 @@ test('broad healer repairs require all-projects and explicit selection bypasses 
   project('one', 'ON'); project('two', 'TW');
   put(join(root, '.shortbow.json'), '{"version":1,"project":"nonexistent"}');
   const selected = app.healer({ project: 'two' });
-  expect(selected[0]!.created).toEqual([folder('two', 'tasks'), folder('two', 'archive'), folder('two', 'tasks.base')]);
+  expect(selected[0]!.created).toEqual([folder('two', 'tasks'), folder('two', 'archive')]);
   expect(existsSync(folder('one', 'tasks'))).toBe(false);
   expect(() => app.healer()).toThrow();
   expect(app.healer({}, true).map(report => report.project)).toEqual(['one', 'two']);
@@ -154,7 +154,7 @@ test('healer CLI supports JSON, all-project and explicit scope, and nonzero stat
   project('one', 'ON');
   let result = run(['--all-projects', '--json']);
   expect(result.exitCode, result.stderr.toString()).toBe(0);
-  expect(JSON.parse(result.stdout.toString())[0].created).toHaveLength(3);
+  expect(JSON.parse(result.stdout.toString())[0].created).toHaveLength(2);
   expect(run(['--project', 'one']).stdout.toString()).toContain('one: up to date');
   put(brief('prefixless'), '# User content');
   result = run(['--all-projects', '--json']);

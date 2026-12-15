@@ -35,7 +35,7 @@ export function assertTaskNameAvailable(root: string, folders: string[], filenam
   }
 }
 
-export function healTaskFilenames(root: string, folders: string[], report: { renamed: { from: string; to: string }[]; issues: string[] }) {
+export function healTaskFilenames(root: string, folders: string[], report: { renamed: { from: string; to: string }[]; issues: string[] }, directProject?: string) {
   const identities = new Map<string, string[]>();
   for (const folder of folders) for (const name of readdirSync(safePath(root, folder))) {
     if (!name.endsWith('.md')) continue;
@@ -55,7 +55,7 @@ export function healTaskFilenames(root: string, folders: string[], report: { ren
       if (!task) continue;
       if (task.id && identities.get(task.id)!.length > 1) fail(`Duplicate task ID: ${task.id}`, 3);
       const target = taskFilename(name), to = join(folder, target);
-      if (task.id) guardPendingRoute(root, task.id);
+      if (task.id) guardPendingRoute(root, task.id, directProject);
       let sourceSupport = task.id ? resolveSupport(root, from, task.id) : supportDirectory(from);
       if (task.id) {
         const owned = folders.flatMap(area => findOwnedSupport(root, area, task.id!));

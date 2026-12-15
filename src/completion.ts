@@ -2,7 +2,8 @@ import { basename } from 'node:path';
 import { aliases, allowed, commandGroups, commandKey, commandOperands, discussions, flags, optionsFor, repeatable, takesTaskId, valued } from './commands.ts';
 import { completionScript } from './completion-shells.ts';
 import { parseNote } from './notes.ts';
-import { Shortbow, type Scope } from './shortbow.ts';
+import type { Shortbow, Scope } from './shortbow.ts';
+import { Workspace } from './workspace.ts';
 import { fail } from './storage.ts';
 
 export interface CompletionContext {
@@ -90,13 +91,12 @@ export function completionContext(words: string[], cursor: number): CompletionCo
   return {
     key, taskPosition, prefix: words[cursor]!,
     // Route's --project selects the destination, not the source task scope.
-    scope: key !== 'route' && typeof options.project === 'string' ? { project: options.project } : {},
+    scope: key === 'route' ? {} : { ...(typeof options.project === 'string' ? { project: options.project } : {}), ...(typeof options['project-dir'] === 'string' ? { 'project-dir': options['project-dir'] } : {}) },
     allProjects: options['all-projects'] === true,
     all: options.all === true,
     flagNames: flagPrefix === undefined ? undefined : [...allowed, 'help']
       .filter(option => (!seen.has(option) || repeatable.has(option))
-        && !(option === 'project' && seen.has('all-projects'))
-        && !(option === 'all-projects' && seen.has('project')))
+        && !(['project', 'project-dir', 'all-projects'].includes(option) && key !== 'quest' && ['project', 'project-dir', 'all-projects'].some(other => other !== option && seen.has(other))))
       .map(option => `--${option}`).filter(option => option.startsWith(flagPrefix!)).sort(),
   };
 }
@@ -134,7 +134,7 @@ export function completionCandidates(words: string[], cursor: number, app?: Pick
   if (context?.flagNames !== undefined) return context.flagNames.map(name => `${name}\t\n`).join('');
   if (!context?.taskPosition) return '';
   try {
-    const tasks = (app ?? new Shortbow()).list(context.scope, context.allProjects, context.all);
+    const tasks = (app ?? new Workspace()).list(context.scope, context.allProjects, context.all);
     const counts = new Map<string, number>();
     for (const task of tasks) if (task.id) counts.set(task.id, (counts.get(task.id) ?? 0) + 1);
     return tasks.filter(task => task.id && /^T-[A-Za-z0-9_-]+$/.test(task.id) && counts.get(task.id) === 1 && task.id.startsWith(context.prefix))

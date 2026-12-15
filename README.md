@@ -109,9 +109,9 @@ For another Agent Skills consumer, link or copy the entire `skills/shortbow` dir
 
 ## Configuration and local project linking
 
-Run `shortbow init` before your first command. It creates configuration with `~/shortbow` as the storage root. To use another location, run `shortbow init --work-root /absolute/path/to/vault/work`. Storage directories are created as needed when you add tasks or projects. Init refuses to overwrite an existing config.
+Run `shortbow init` if you want a work folder for projects. It defaults to `~/shortbow`; `shortbow init --work-root /absolute/path` chooses another location. A repository-local project can work without `init` or a vault.
 
-The application config is `$XDG_CONFIG_HOME/shortbow/config.json`, or `~/.config/shortbow/config.json` when XDG_CONFIG_HOME is unset. It contains absolute `work_root` and optional `default_project`. Create a project, then select it with `config set --default-project shortbow`. `config set --work-root <absolute-path>` changes storage; either setter preserves unrelated keys. `config show --json` reports its exact path, work root, and selected default, null when unset. Old Pi configs are never consulted. Project-scoped commands without an explicit selection or local binding require a usable configured default.
+Machine configuration lives at `$XDG_CONFIG_HOME/shortbow/config.json`, default `~/.config/shortbow/config.json`. It can hold an absolute `work_root`, exact project paths under `projects`, and a `default_project` ID. `config set --default-project shortbow` selects an existing prefix-bearing project. Config writes preserve unrelated keys. Old Pi configs are never consulted.
 
 From a local project root or any directory beneath it:
 
@@ -122,11 +122,11 @@ shortbow project link other --replace --json
 
 A local root has a Git checkout marker `.git`, a `.jj` directory, or a `.shortbow.json` binding file. Discovery walks upward and stops at the nearest root, including Git linked worktrees. It never reads an enclosing root's binding across that boundary. An unbound root uses the configured default. Shortbow uses Git to validate Git checkout markers. Jujutsu-only and binding-only roots do not need Git.
 
-The selected project must already exist and have a prefix. Linking writes the nearest local root's `.shortbow.json` plus any missing task directory, not a new project brief. The marker is `{ "version": 1, "project": "foobar" }`; unrelated keys survive. A different binding requires `--replace`; invalid markers fail. Project IDs match `^[a-z0-9][a-z0-9_-]*$`. Several local roots may use the same project. Plain unmarked directories cannot be linked. For a project without version control, explicitly create its `.shortbow.json` with the binding above, then run commands from that directory or beneath it. No global repository registry, commit, or remote operation is involved.
+`project link` links an existing prefix-bearing project. A v1 marker, `{ "version": 1, "project": "foobar" }`, locates the project by ID using machine configuration. A v2 marker, `{ "version": 2, "project": "trellis", "path": "planning/shortbow" }`, locates it relative to this checkout. Linking preserves unrelated marker keys. A different binding requires `--replace`. Plain unmarked directories cannot be linked; you can still select a project in one with `--project-dir`.
 
 This repository ignores `.shortbow.json` so each checkout can use its own binding. Without one, Shortbow uses your configured default project.
 
-Root markers must not be symlinks, including dangling links. `.jj` must be a directory; `.shortbow.json` must be a regular file with a valid binding. `.git` must be a valid checkout directory or linked-worktree file, verified with read-only Git discovery. Unsafe marker types, malformed Git metadata, and invalid or broken bindings fail at that boundary rather than searching farther up or using the default. Explicit project selectors bypass discovery. Jujutsu metadata contents are not inspected.
+Root markers and components inside a v2 path must not be symlinks. Invalid markers or configured directories fail instead of searching an enclosing root or falling back to the default. `--project-dir` selects one checked directory. `--project ID` can use a matching v2 binding or machine configuration; if both point at distinct copies, use `--project-dir` to disambiguate. Global task-ID lookup and `--all-projects` include the visible repo-local project and machine-known projects.
 
 ## Project bootstrap
 
@@ -134,11 +134,13 @@ Root markers must not be symlinks, including dangling links. `.jj` must be a dir
 shortbow quest "Shortbow"                      # prompts for prefix, outcome and current milestone
 shortbow quest "Shortbow" --prefix SB --link
 shortbow quest "Project Name" --project custom-id --prefix PN --outcome "Ship the tool" --milestone "Alpha" --json
+shortbow quest Garden --prefix GD --project-dir /mnt/task-data/garden
+shortbow quest Trellis --prefix TR --project-dir planning/shortbow --link  # run inside the checkout
 ```
 
-This creates `projects/shortbow/PROJECT.md`, sibling `tasks.base`, and empty `tasks/` and `archive/` directories under `work_root`. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. For a new brief, interactive terminals also prompt for Outcome and Current milestone. Pass `--outcome <text>` and `--milestone <text>` to supply them explicitly. Both accept nonempty, single-line text and trim surrounding spaces. JSON and noninteractive calls never prompt; omitted text retains the template guidance for compatibility. All answers are collected and validated before project or binding writes; cancellation saves nothing. The embedded brief also includes milestones, constraints, repository context, and completion criteria.
+Without `--project-dir`, this creates the project under `<work_root>/projects/`. With `--project-dir`, Shortbow uses the selected directory and registers it in machine configuration, or writes a relative v2 binding with `--link`. Commit a v2 marker and its records for fresh-checkout discovery; first remove the repository's marker ignore rule if present. Older CLIs cannot follow v2 bindings. New projects have plain files by default. Every project requires a unique uppercase-letter prefix, such as `SB`, stored as `prefix: SB` in the brief's frontmatter. Prefixes are entered explicitly, never guessed. Missing prefixes prompt only in an interactive terminal; JSON and noninteractive callers must pass `--prefix`. A registered project's prefix is reused on repeat calls. The lowercase project ID remains separate from its task prefix; `--project` supplies a custom ID. For a new brief, interactive terminals also prompt for Outcome and Current milestone. Pass `--outcome <text>` and `--milestone <text>` to supply them explicitly. Both accept nonempty, single-line text and trim surrounding spaces. JSON and noninteractive calls never prompt; omitted text retains the template guidance for compatibility. All answers are collected and validated before project or binding writes; cancellation saves nothing. The embedded brief also includes milestones, constraints, repository context, and completion criteria.
 
-Prefixes are immutable and remain reserved after project deletion. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the nearest local root, including from nested directories. For a newly created brief, `--link` also fills the `repositories` frontmatter list and Repositories and context section with the canonical absolute local root path, not the nested working directory or a remote URL. This works for Git, `.jj`, and binding-only roots; native roots need no Git executable. Without `--link`, quest leaves repository context and local bindings alone. Existing briefs are never backfilled or rewritten by these text options or linking. Conflicting bindings require `project link <id> --replace`; invalid markers and missing local roots fail before project creation.
+Prefixes are immutable. The legacy collection keeps its prefix claims after project deletion; independent projects keep their claims and reservations with their own records. Repeated quest calls preserve existing briefs and tasks byte-for-byte. For an old prefixless brief, an explicit `quest ... --prefix SB` adds only missing metadata while preserving its original content. No tasks are renamed or migrated. Capture, route, and repository linking do not create projects implicitly. Add `--link` to bind the nearest local root, including from nested directories. For a newly created work-folder brief, `--link` also fills the `repositories` frontmatter list and Repositories and context section with the canonical absolute local root path, not the nested working directory or a remote URL. This works for Git, `.jj`, and binding-only roots; native roots need no Git executable. Without `--link`, quest leaves repository context and local bindings alone. Existing briefs are never backfilled or rewritten by these text options or linking. Conflicting bindings require `project link <id> --replace`; invalid markers and missing local roots fail before project creation.
 
 Before sharing generated project briefs, task notes, or local configuration, check them for private content and absolute paths.
 
@@ -146,7 +148,7 @@ JSON output includes `name`, `project`, `prefix`, `path`, `tasks_path`, `archive
 
 ### Obsidian task views
 
-Open `projects/<id>/tasks.base` in Obsidian with the Bases core plugin enabled. It contains three views:
+For a project in a vault, run `shortbow project bases --enable --project <id>` or select its directory with `--project-dir`. Open its `tasks.base` with Obsidian's Bases core plugin enabled. It contains three views:
 
 - Open shows incomplete definitions directly in `tasks/`, including mobile notes without completion metadata.
 - Done shows `done: true` definitions in `tasks/` or `archive/`.
@@ -156,7 +158,7 @@ The tables show the filename, ID, and editable Done property. Only boolean `done
 
 Check Done in Obsidian, then run `shortbow archive` to move completed notes and their support folders. CLI `done` archives immediately; `reopen` restores the task to Open. New mobile notes need no ID to appear.
 
-`quest` and `healer` create a missing `tasks.base` but never rewrite an existing regular file, even if customized or invalid. To reset the views, move your existing Base aside and rerun either command. No Obsidian plugin is installed or configured by Shortbow.
+The opt-in is local to your CLI configuration. Healer can recreate a missing opted-in Base in a vault. Shortbow never rewrites an existing Base, and `project bases --disable` leaves it in place. No records are copied and no Obsidian plugin is installed or configured.
 
 ### Repair existing projects
 
@@ -166,7 +168,7 @@ shortbow healer --project shortbow --json
 shortbow healer --all-projects --json    # explicitly repair every project
 ```
 
-Healer creates missing `tasks/` and `archive/` folders and `tasks.base`, then conforms task filenames to kebab-case and support folders to the matching filename stems. It migrates existing ID-based support folders in both directories and repairs support names after later task-file renames. It includes pending mobile captures but skips explicit non-task notes and nested support files. Definition bytes, IDs, checkpoints, and artifacts are preserved. Names share one namespace across `tasks/` and `archive/` within a project. Collisions are reported without overwriting, merging, or adding suffixes. Other noncolliding tasks can still be repaired. Pending move journals block repairs to their tasks until recovery. Healer does not archive completed tasks, rewrite briefs, convert uppercase project layouts, or rebuild prefix/ID reservations.
+Healer creates missing `tasks/` and `archive/` folders, then conforms task filenames to kebab-case and support folders to the matching filename stems. It migrates existing ID-based support folders in both directories and repairs support names after later task-file renames. It includes pending mobile captures but skips explicit non-task notes and nested support files. Definition bytes, IDs, checkpoints, and artifacts are preserved. Names share one namespace across `tasks/` and `archive/` within a project. Collisions are reported without overwriting, merging, or adding suffixes. Other noncolliding tasks can still be repaired. Pending move journals block repairs to their tasks until recovery. Healer does not archive completed tasks, rewrite briefs, convert uppercase project layouts, or rebuild prefix/ID reservations.
 
 Missing or ambiguous metadata, duplicate prefixes, conflicting prefix claims, and unsafe paths are reported for manual resolution without changing that project. Other selected projects can still be repaired. Use `quest ... --prefix <PREFIX>` to explicitly assign a missing prefix. Healer resolves the current project like other project-scoped commands; only `--all-projects` requests broad repair. It still checks all project briefs and permanent prefix claims for conflicts, even when repairing one project.
 
@@ -191,6 +193,10 @@ projects/shortbow/archive/          # completed definitions and their support fo
 Project directories use lowercase IDs; support folders match the task filename stem, such as `import-preview.md` and `import-preview/`. Capture creates only the definition and its ID reservation, without an empty planning form or support folder. The stem is also the default Obsidian title. Renaming it does not change the task ID or task text. Run healer after renaming a task file to align its support folder. A hidden `.shortbow-task-id` ownership file lets healer identify support after a rename; do not remove or edit it. It is not listed as an artifact. Legacy ID-based support remains readable until healer migrates it.
 
 Each project allocates its own sequence, such as `T-SB00001` through `T-SB99999`. Other prefixes start independently at `00001`. Capture uses the resolved project's properties; adoption uses its containing project. Existing GUID and numeric IDs remain valid. Routing preserves the ID and original prefix even when the task changes projects. Matching-prefix task IDs, occupied paths, and permanent reservations prevent reuse, including archived tasks and after deletion or restart. Keep `.shortbow/prefixes/` and `.shortbow/task-ids/` when backing up or moving storage. Failed saves can leave gaps. Exhaustion fails for that prefix without wrapping. Exclusive claims and reservations coordinate local CLI processes, not independent syncing devices.
+
+### Move a project
+
+Stop all writers and finish pending task moves. For a work-folder project, run `shortbow project export <id>` first to copy its permanent reservations into the project directory; no task files move in this step. Move the whole directory, including hidden `.shortbow/` data, and verify the destination before making it active. Across filesystems, stage and verify the copy before retiring the source. Do not keep two registered copies. Run `shortbow project register <new-path> --replace` for a machine registration, or update the v2 binding if the project moved within its checkout. Moving the whole checkout needs no binding change if its relative path stays the same. These are offline moves; Shortbow does not synchronize copies.
 
 ## Commands
 
@@ -271,7 +277,7 @@ Update the definition with `draw` when answers change scope or completion criter
 
 #### Local coordination and recovery
 
-Shortbow uses a transient advisory lock at `<work_root>/.shortbow-task-lock` for task updates, moves, and reads that need a consistent snapshot. A busy lock returns exit code 3. After a crash, remove a leftover lock only after verifying that no Shortbow process is active. Leave move journals intact.
+Shortbow uses a transient advisory lock at `<work_root>/.shortbow-task-lock` for collection projects or `<project-dir>/.shortbow-task-lock` for independent projects, for task updates, moves, and reads that need a consistent snapshot. A busy lock returns exit code 3. After a crash, remove a leftover lock only after verifying that no Shortbow process is active. Leave move journals intact.
 
 The lock does not coordinate iCloud clients. If a delayed mobile reply lands after sealing, Shortbow reports the source-hash mismatch and preserves the reply text; there is no direct automated recovery. Keep both the history and the late reply for manual reconciliation. Do not discard the reply, unseal the group, or replace a recorded source hash to silence the error.
 

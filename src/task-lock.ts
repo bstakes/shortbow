@@ -4,12 +4,12 @@ import { fail, safePath } from './storage.ts';
 
 // Use a work-root lock because healer can rename several tasks in one operation.
 // A holder never removes somebody else's lock or silently recovers a crashed lock.
-export function withTaskLock<T>(root: string, run: () => T): T {
+export function withTaskLock<T>(root: string, run: () => T, requireRoot = false): T {
   const lock = safePath(root, join(root, '.shortbow-task-lock'));
   try { mkdirSync(lock); }
   catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return run(); // No work root, hence no existing task to lock.
+    if (code === 'ENOENT' && !requireRoot) return run(); // An uninitialized legacy collection has no tasks.
     if (code === 'EEXIST') fail(`Shortbow task storage is busy: ${lock}. Retry after the other command finishes.`, 3);
     throw error;
   }

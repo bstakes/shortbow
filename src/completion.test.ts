@@ -48,7 +48,7 @@ describe('flag completion', () => {
     for (const [command, options] of Object.entries(commands)) {
       expect(tokens(['shortbow', ...command.split(' '), '--']), command).toEqual([...new Set([...options, 'help'])].map(option => `--${option}`).sort());
     }
-    expect(tokens(['shortbow', 'show', '--'])).toEqual(['--help', '--json', '--project']);
+    expect(tokens(['shortbow', 'show', '--'])).toEqual(['--help', '--json', '--project', '--project-dir']);
     expect(tokens(['shortbow', 'artifact', 'add', '--'])).toEqual(tokens(['shortbow', 'fletch', '--']));
     expect(tokens(['shortbow', 'list', '--al'])).toEqual(['--all', '--all-projects']);
     expect(tokens(['shortbow', 'draw', '--da'])).toEqual(['--danger-mode']);
@@ -58,7 +58,7 @@ describe('flag completion', () => {
   });
 
   test('filters already supplied flags and keeps repeatable flags', () => {
-    expect(tokens(['shortbow', 'nock', '--json', '--'])).toEqual(['--help', '--project']);
+    expect(tokens(['shortbow', 'nock', '--json', '--'])).toEqual(['--help', '--project', '--project-dir']);
     expect(tokens(['shortbow', 'nock', '--', '--project', 'alpha'], 2)).toEqual(['--help', '--json']);
     expect(tokens(['shortbow', 'hone', '--reconsiders', '001/q1/e003', '--re'])).toEqual(['--reconsiders']);
     expect(tokens(['shortbow', 'list', '--all-projects', '--pr'])).toEqual(['--priority']);
@@ -69,13 +69,13 @@ describe('flag completion', () => {
     for (const words of [['shortbow', 'nock', '--project', '--'], ['shortbow', 'draw', '--file', '--'], ['shortbow', 'nock', '--', '--p'], ['shortbow', 'capture', 'Some text', '--'], ['shortbow', 'hone', 'T-AL00001', 'Question text', '--'], ['shortbow', 'question', 'reply', 'T-AL00001', '001', 'q1', 'Answer text', '--']]) {
       expect(tokens(words), words.join(' ')).toEqual([]);
     }
-    expect(tokens(['shortbow', 'nock', 'T-AL00001', '--p'])).toEqual(['--project']);
+    expect(tokens(['shortbow', 'nock', 'T-AL00001', '--p'])).toEqual(['--project', '--project-dir']);
     expect(tokens(['shortbow', 'hone', 'T-AL00001', '--ti'])).toEqual(['--title']);
   });
 
   test('does not require task storage and emits bare labels for commands and flags', () => {
     const app = { list: () => { throw new Error('Flags must not read tasks'); } };
-    expect(completionCandidates(['shortbow', 'nock', '--p'], 2, app)).toBe('--project\t\n');
+    expect(completionCandidates(['shortbow', 'nock', '--p'], 2, app)).toBe('--project\t\n--project-dir\t\n');
     for (const words of [['shortbow', ''], ['shortbow', 'artifact', ''], ['shortbow', 'nock', '--']]) {
       const rows = completionCandidates(words, words.length - 1).split('\n').filter(Boolean);
       expect(rows.length).toBeGreaterThan(0);
@@ -85,7 +85,7 @@ describe('flag completion', () => {
 
   test('offers flags in empty slots once required operands are satisfied', () => {
     expect(tokens(['shortbow', 'list', ''])).toEqual(tokens(['shortbow', 'list', '--']));
-    expect(tokens(['shortbow', 'nock', 'T-AL00001', ''])).toEqual(['--help', '--json', '--project']);
+    expect(tokens(['shortbow', 'nock', 'T-AL00001', ''])).toEqual(['--help', '--json', '--project', '--project-dir']);
     expect(tokens(['shortbow', 'capture', ''])).toContain('--filename');
     expect(tokens(['shortbow', 'hone', 'T-AL00001', ''])).toContain('--title');
     expect(tokens(['shortbow', 'artifact', 'replace', 'T-AL00001', ''])).toEqual([]);
@@ -111,6 +111,7 @@ describe('completion command context', () => {
 
   test('understands options on either side of cursor and literal operands', () => {
     expect(context('nock', '--project', 'foo', 'T-')?.scope).toEqual({ project: 'foo' });
+    expect(context('nock', '--project-dir', '/vault/project', 'T-')?.scope).toEqual({ 'project-dir': '/vault/project' });
     expect(completionContext(['shortbow', 'nock', 'T-', '--project', 'bar'], 2)?.scope).toEqual({ project: 'bar' });
     expect(context('draw', '--file', 'file with spaces', '--if-match', 'hash', 'T-')?.taskPosition).toBe(true);
     expect(context('nock', '--', 'T-')?.taskPosition).toBe(true);

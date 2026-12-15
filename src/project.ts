@@ -33,17 +33,17 @@ export function readProjectPrefix(raw: string, project: string): string | null {
   return (projectNote(raw, project).metadata.prefix as string | undefined) ?? null;
 }
 
-export function projectPrefixText(raw: string, project: string, prefix: string): string {
+export function projectPrefixText(raw: string, project: string, prefix: string, portable = false): string {
   if (!validPrefix(prefix)) fail('Invalid project prefix');
   const note = projectNote(raw, project);
   if (note.metadata.prefix !== undefined) {
     if (note.metadata.prefix !== prefix) fail('Project prefix is immutable');
-    return raw;
+    if (!portable || note.metadata.project !== undefined) return raw;
   }
   const additions: string[] = [];
   if (note.metadata.kind === undefined) additions.push('kind: project');
   if (note.metadata.project === undefined) additions.push(`project: ${JSON.stringify(project)}`);
-  additions.push(`prefix: ${prefix}`);
+  if (note.metadata.prefix === undefined) additions.push(`prefix: ${prefix}`);
   const n = note.newline;
   if (note.front === null) return `---${n}${additions.join(n)}${n}---${n}${raw}`;
   const start = raw.indexOf('\n') + 1;
