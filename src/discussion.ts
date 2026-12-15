@@ -2,6 +2,7 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Decisions } from './decision-records.ts';
 import { decodeText } from './notes.ts';
+import type { ProjectAction } from './project-view.ts';
 import { appendEntries, groupId, integrity, numberId, object, parseGroup, questionFile, requireGroupId, speaker, strings, type Entry, type QuestionGroup } from './question-record.ts';
 import { checkHash, create, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 
@@ -66,7 +67,7 @@ export class Discussion {
       resolved_count: questions.filter(q => q.status === 'resolved').length };
   }
 
-  overview() {
+  overview(inspect?: (group: QuestionGroup) => void) {
     const overview = this.decisions.overview();
     const groups = [];
     for (const name of this.names()) {
@@ -78,6 +79,7 @@ export class Discussion {
           catch { sealing = 'invalid'; } // The decision overview already reports the seal error.
         }
         groups.push({ ...this.describe(group, sealing), questions: group.questions });
+        if (sealing !== 'invalid') inspect?.(group);
         overview.warnings.push(...group.warnings);
       } catch (error) {
         const path = join(this.folder, name);
@@ -86,6 +88,25 @@ export class Discussion {
       }
     }
     return { ...overview, groups };
+  }
+
+  projectActions() {
+    const actions: ProjectAction[] = [];
+    const { warnings } = this.overview(group => {
+      const replies = new Map<string, Entry>();
+      for (const entry of group.entries) {
+        if (entry.type === 'reopen') replies.delete(entry.question);
+        else if (entry.type === 'reply' && entry.speaker === 'user') replies.set(entry.question, entry);
+      }
+      for (const question of group.questions) {
+        if (question.status !== 'open') continue;
+        const reply = replies.get(question.id);
+        const ref = `${group.group}/${question.id}`;
+        actions.push({ audience: 'human', kind: reply ? 'review_reply' : 'answer_question', path: group.path,
+          ref: reply ? `${ref}/${reply.id}` : ref, text: question.text });
+      }
+    });
+    return { actions, warnings };
   }
 
   questionList() {

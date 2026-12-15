@@ -47,6 +47,19 @@ shortbow quiver add --file thought.md --json
 shortbow quiver add --json -- --literal-flag text
 ```
 
+## See what needs attention
+
+```sh
+shortbow project view
+shortbow project view --audience agent --json
+shortbow project view --overdue --sort due
+```
+
+The human view puts tasks waiting for an answer or a reply review first. The agent view puts tasks with an available action first. Raw captures show as **Can help plan**; tasks with a saved brief or checkpoint show as **Can continue**. Those labels do not authorize implementation. A task can have an agent action and still need a human answer. Notes without task IDs appear separately.
+
+Within each default group, overdue comes first, then priority, then due date. Explicit `--sort priority` or `--sort due` replaces that ordering. The project view accepts the same priority and date filters as `quiver list`. Use `--project` or `--project-dir` to select a different project. Either audience can use terminal text or `--json`.
+
+Shortbow does not yet store result approvals, so this view does not guess which results are ready for review.
 ## Prepare, work, and resume
 
 Load the task before editing it:
