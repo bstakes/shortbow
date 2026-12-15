@@ -9,6 +9,7 @@ import type { Discussion } from './discussion.ts';
 import { resolveProjectPrefix, resolveProjectTemplate } from './prefix-prompt.ts';
 import { commandGroups, commandKey, commandOperands, discussions, flags, valued, repeatable as repeatableOptions, optionsFor, takesTaskId } from './commands.ts';
 import { runCompletion } from './completion.ts';
+import { renderProjectView, type ProjectView } from './project-view.ts';
 
 const usage = `Usage: shortbow <command> [options]
 
@@ -21,6 +22,7 @@ Commands:
   project register <path> [--replace]   Register an existing project directory
   project export <project>              Copy collection reservations into a project before moving it
   project bases --enable|--disable      Manage Obsidian Bases for a project
+  project view [--audience human|agent]   Show tasks and why they need attention
   quest <name> [--prefix <PREFIX>] [--project <id>] [--project-dir <path>] [--link]
         [--outcome <text>] [--milestone <text>]
                                         Create a project; prompt for prefix, outcome and milestone
@@ -95,6 +97,7 @@ Options:
   --priority <number>     Set priority or filter by exact priority, positive integers only
   --clear-priority        Remove task priority
   --sort priority|due     Sort ascending, unset last; preserve ties
+  --audience human|agent  Choose whose work comes first; default human
   --due <date>            Set a due date, YYYY-MM-DD or relative, e.g. 5d, 1w, 2mo
   --clear-due             Remove the due date
   --overdue               List tasks due strictly before local today
@@ -178,7 +181,7 @@ export interface Options extends Scope {
   json?: boolean; help?: boolean; stdin?: boolean; file?: string; filename?: string; 'if-match'?: string; 'danger-mode'?: boolean; name?: string; replace?: boolean; link?: boolean; prefix?: string; outcome?: string; milestone?: string; 'default-project'?: string; 'work-root'?: string; 'all-projects'?: boolean; all?: boolean; priority?: string; 'clear-priority'?: boolean; sort?: string;
   group?: string; title?: string; speaker?: string; batch?: boolean; reconsiders?: string[]; from?: string[]; supersedes?: string[]; 'source-hash'?: string; 'sources-file'?: string;
   due?: string; 'clear-due'?: boolean; overdue?: boolean; 'due-before'?: string; 'due-after'?: string;
-  enable?: boolean; disable?: boolean;
+  enable?: boolean; disable?: boolean; audience?: string;
 }
 function parse(args: string[], textAfter?: number) {
   const options: Options = {}, positional: string[] = [];
@@ -376,11 +379,13 @@ async function main() {
   if (key === 'fletch' && o.stdin && !o.name) fail('Fletch stdin requires --name', 2);
   if (key === 'task' && Number(o.priority !== undefined) + Number(!!o['clear-priority']) + Number(o.due !== undefined) + Number(!!o['clear-due']) !== 1) fail('Supply exactly one of --priority, --clear-priority, --due or --clear-due', 2);
   if (o.sort !== undefined && !['priority', 'due'].includes(o.sort)) fail('--sort must be priority or due', 2);
+  if (o.audience !== undefined && o.audience !== 'human' && o.audience !== 'agent') fail('--audience must be human or agent', 2);
   let priority: number | undefined;
   if (o.priority !== undefined) {
     if (!/^[1-9][0-9]*$/.test(o.priority) || !Number.isSafeInteger(Number(o.priority))) fail('Priority must be a positive safe integer', 2);
     priority = Number(o.priority);
   }
+  const listOptions = { priority, sort: o.sort as 'priority' | 'due' | undefined, overdue: o.overdue, dueBefore: o['due-before'], dueAfter: o['due-after'] };
   let result: unknown;
   if (key === 'init') result = configInit(o['work-root']);
   else if (command === 'config') {
@@ -425,7 +430,11 @@ async function main() {
         result = app.artifactWrite(p[0]!, name, input(o, [], true) as Buffer, key === 'artifact replace', o['if-match'], scope);
       }
     } else if (key === 'quiver add') result = workspace.capture(text!, o);
-    else if (key === 'quiver list') result = workspace.list(o, !!o['all-projects'], !!o.all, { priority, sort: o.sort as 'priority' | 'due' | undefined, overdue: o.overdue, dueBefore: o['due-before'], dueAfter: o['due-after'] });
+    else if (key === 'quiver list') result = workspace.list(o, !!o['all-projects'], !!o.all, listOptions);
+    else if (key === 'project view') {
+      const { app, project } = workspace.select(o);
+      result = app.projectView(project, o.audience === 'agent' ? 'agent' : 'human', listOptions);
+    }
     else if (key === 'archive') result = workspace.archive(o, !!o['all-projects']);
     else if (key === 'healer') {
       const reports = workspace.healer(o, !!o['all-projects']);
@@ -450,9 +459,10 @@ async function main() {
     else if (key === 'route') result = workspace.route(p[0]!, o, o['if-match']);
     else fail('Invalid command or arguments', 2);
   }
-  if (key === 'nock' || (discussion && (o.json || (key !== 'decision seal' && key !== 'decision correct')))) printWarnings(result);
+  if (key === 'nock' || key === 'project view' || (discussion && (o.json || (key !== 'decision seal' && key !== 'decision correct')))) printWarnings(result);
   if (o.json) console.log(JSON.stringify(result));
   else if (discussion) printDiscussionResult(key, result);
+  else if (key === 'project view') printText(renderProjectView(result as ProjectView));
   else if (key === 'nock') {
     const task = result as ReturnType<Shortbow['load']>;
     console.log(`# Task ${task.id}\n${task.path}\nSHA-256 ${task.hash}\n\n${task.content}`);

@@ -8,7 +8,7 @@ const cli = resolve(import.meta.dir, '../src/cli.ts');
 // Keep the public entry points explicit so newly registered commands need an
 // intentional help-coverage decision, rather than silently inheriting this test.
 const dataCommands = [
-  'init', 'config show', 'config set', 'project link', 'project register', 'project export', 'project bases', 'quest', 'healer',
+  'init', 'config show', 'config set', 'project link', 'project register', 'project export', 'project bases', 'project view', 'quest', 'healer',
   'quiver add', 'quiver list', 'nock', 'task', 'adopt', 'draw', 'done',
   'reopen', 'archive', 'checkpoint', 'fletch', 'artifact list',
   'artifact replace', 'route', 'hone', 'question list', 'question show',

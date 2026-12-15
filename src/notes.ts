@@ -166,20 +166,32 @@ export function updateText(note: Note, brief: string) {
     const withOwner = note.raw.slice(0, offset) + `shortbow_brief: ${nextToken}${n}` + note.raw.slice(offset);
     return withOwner + `${n}${n}## Current brief${n}${n}${start}${n}${brief}${brief.endsWith('\n') ? '' : n}${end}${n}`;
   }
+  const { a, b } = briefRange(note, token, brief);
+  return note.raw.slice(0, a) + note.newline + brief + (brief.endsWith('\n') ? '' : note.newline) + note.raw.slice(b);
+}
+
+export function hasSavedBrief(note: Note) {
+  const token = note.metadata.shortbow_brief;
+  if (token === undefined) return false;
+  const { a, b } = briefRange(note, token);
+  return !!note.raw.slice(a, b).trim();
+}
+
+function briefRange(note: Note, token: unknown, replacement?: string) {
   if (typeof token !== 'string' || !/^T-[a-f0-9-]{36}$/.test(token)) fail('Invalid managed brief ownership');
   const { start, end } = briefMarkers(token);
   const body = note.raw.slice(note.end);
   // Count marker-shaped ownership references, never bare tokens in prose or
   // comments. Also catch extra damaged markers, not just the exact delimiters.
   const ownershipPattern = new RegExp(`(?:<!--[ \t]*shortbow[^\\r\\n]*?|shortbow:brief:)${token}`, 'g');
-  if (ownershipPattern.test(brief)) fail('Replacement cannot inject managed brief ownership');
+  if (replacement !== undefined && ownershipPattern.test(replacement)) fail('Replacement cannot inject managed brief ownership');
   const ownedMarkers = body.match(ownershipPattern) ?? [];
   if (body.split(start).length !== 2 || body.split(end).length !== 2 || ownedMarkers.length !== 2 || body.indexOf(start) > body.indexOf(end)) fail('Missing or ambiguous managed brief boundaries');
   const a = note.end + body.indexOf(start) + start.length;
   const b = note.end + body.indexOf(end);
   const startIndex = a - start.length;
   if ((startIndex > 0 && note.raw[startIndex - 1] !== '\n') || !/^\r?\n/.test(note.raw.slice(a)) || (b > 0 && note.raw[b - 1] !== '\n') || !/^(?:\r?\n|$)/.test(note.raw.slice(b + end.length))) fail('Brief boundaries must occupy separate lines');
-  return note.raw.slice(0, a) + note.newline + brief + (brief.endsWith('\n') ? '' : note.newline) + note.raw.slice(b);
+  return { a, b };
 }
 
 // Recover identity evidence only inside frontmatter, even when the rest is

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { adoptText, captured, completionText, decodeText, dueText, identity, mentionsExactIdentity, parseNote, priorityText, updateText, validatePriority } from './notes.ts';
+import { adoptText, captured, completionText, decodeText, dueText, hasSavedBrief, identity, mentionsExactIdentity, parseNote, priorityText, updateText, validatePriority } from './notes.ts';
 import { checkHash, create, ensure, fail, guardedReplace, hash, readOwned, safePath } from './storage.ts';
 import { claimProjectPrefix, reserveTaskId } from './task-ids.ts';
 import { projectBrief, projectPrefixText, readProjectPrefix, validPrefix, validateProjectTemplate, type ProjectTemplate } from './project.ts';
@@ -14,9 +14,11 @@ import { Discussion } from './discussion.ts';
 import { managedFilename, managedKinds } from './question-record.ts';
 import { withTaskLock } from './task-lock.ts';
 import { localToday, parseDueDate } from './due-date.ts';
+import { projectTask, sortProjectTasks, type Audience, type ProjectAction, type ProjectView } from './project-view.ts';
 
 export interface Scope { project?: string; 'project-dir'?: string; discovered?: boolean }
 export interface Task { id: string | null; done: boolean; priority?: number; due?: string; project: string; path: string; hash: string; content: string; project_path: string | null; checkpoint_path: string | null; artifacts: string[] }
+export interface TaskListOptions { priority?: number; sort?: 'priority' | 'due'; overdue?: boolean; dueBefore?: string; dueAfter?: string }
 export const validProject = (p: string) => /^[a-z0-9][a-z0-9_-]*$/.test(p);
 export function configPath() { return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'shortbow/config.json'); }
 export function loadConfig(bytes?: Buffer): Record<string, unknown> {
@@ -464,10 +466,10 @@ export class Shortbow {
   private identityTasks(project: string, excludedPath?: string, targetId?: string) {
     return [false, true].flatMap(archived => this.listProject(project, excludedPath, targetId, archived));
   }
-  list(scope: Scope, allProjects = false, all = false, options: { priority?: number; sort?: 'priority' | 'due'; overdue?: boolean; dueBefore?: string; dueAfter?: string } = {}) {
+  list(scope: Scope, allProjects = false, all = false, options: TaskListOptions = {}, now = new Date()) {
     if (options.priority !== undefined) validatePriority(options.priority);
     if (options.sort !== undefined && !['priority', 'due'].includes(options.sort)) fail('--sort must be priority or due', 2);
-    const now = new Date(), today = localToday(now);
+    const today = localToday(now);
     const before = options.dueBefore === undefined ? undefined : parseDueDate(options.dueBefore, { now });
     const after = options.dueAfter === undefined ? undefined : parseDueDate(options.dueAfter, { now });
     if (before !== undefined && after !== undefined && after > before) fail('--due-after must be on or before --due-before', 2);
@@ -480,6 +482,38 @@ export class Shortbow {
     if (options.sort === 'priority') tasks.sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
     if (options.sort === 'due') tasks.sort((a, b) => (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99'));
     return tasks;
+  }
+
+  projectView(project: string, audience: Audience, options: TaskListOptions): ProjectView {
+    return this.lock(() => {
+      const view: ProjectView = { project, audience, tasks: [], unregistered: [], warnings: [] };
+      const now = new Date(), today = localToday(now), seen = new Set<string>();
+      for (const task of this.list({ project }, false, false, options, now)) {
+        const { id, path } = task;
+        if (!id) {
+          view.unregistered.push({ kind: 'register_note', path });
+          continue;
+        }
+        if (seen.has(id)) fail(`Duplicate task ID: ${id}`, 3);
+        seen.add(id);
+        const actions: ProjectAction[] = [];
+        const note = parseNote(task.content);
+        try {
+          guardPendingRoute(this.root, id, this.directProject);
+          const discussion = this.discussionFor(task).projectActions();
+          actions.push(...discussion.actions);
+          view.warnings.push(...discussion.warnings);
+          const brief = hasSavedBrief(note);
+          actions.push({ audience: 'agent', kind: brief || task.checkpoint_path ? 'continue' : 'plan', path: task.checkpoint_path ?? path });
+        } catch (error) {
+          view.warnings.push(`${path}: Cannot verify task context: ${(error as Error).message}`);
+        }
+        actions.sort((a, b) => Number(b.audience === audience) - Number(a.audience === audience));
+        view.tasks.push(projectTask({ ...task, id }, note, today, actions));
+      }
+      if (options.sort === undefined) sortProjectTasks(view.tasks, audience);
+      return view;
+    });
   }
   projects() {
     if (this.directProject) return [this.directProject];
